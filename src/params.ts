@@ -317,7 +317,7 @@ export function buildQueryString(params: CseParams, profileSites: string | reado
 
   if (params.hq) parts.push(params.hq);
   if (params.orTerms) {
-    const terms = params.orTerms.split(/\s+/).filter(Boolean);
+    const terms = params.orTerms.match(/"[^"]*"|\S+/g) ?? [];
     if (terms.length === 1) parts.push(terms[0]!);
     else if (terms.length > 1) parts.push(`(${terms.join(' OR ')})`);
   }

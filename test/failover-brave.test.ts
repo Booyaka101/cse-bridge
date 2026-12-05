@@ -783,3 +783,244 @@ describe('CLI version and config errors', () => {
     assert.ok(!r.stderr.includes('at '), 'must not print a stack trace');
   });
 });
+
+describe('Review enhancement regressions', () => {
+  test('cached ResultSet stays pinned to winning SearXNG URL on deep pages even after primary cooldown expires', async () => {
+    let now = 1_000;
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      const pageno = Number(url.searchParams.get('pageno') ?? '1');
+      calls.push(`${url.origin}#p${pageno}`);
+      if (url.origin === 'http://sx1.test' && now < 15_000) {
+        return new Response('down', { status: 503 });
+      }
+      const offset = (pageno - 1) * 10;
+      return searxngPayload(
+        url.searchParams.get('q'),
+        sampleResults(10, `https://${url.hostname}/p${pageno}-${offset}`),
+      );
+    };
+
+    const c = new SearxngClient({
+      baseUrls: ['http://sx1.test', 'http://sx2.test'],
+      timeoutMs: 5000,
+      cooldownMs: 10_000,
+      nowFn: () => now,
+      fetchImpl,
+    });
+
+    const p1 = await c.fetchWindow({ query: 'pinned', safesearch: 0 }, 1, 10);
+    assert.equal(p1.backend, 'searxng (http://sx2.test)');
+    assert.deepEqual(calls, ['http://sx1.test#p1', 'http://sx2.test#p1', 'http://sx2.test#p2']);
+
+    // Primary's cooldown has now expired, but fetching start=11 stays pinned to sx2.
+    calls.length = 0;
+    now = 20_000;
+    const p2 = await c.fetchWindow({ query: 'pinned', safesearch: 0 }, 11, 10);
+    assert.equal(p2.backend, 'searxng (http://sx2.test)');
+    assert.deepEqual(calls, ['http://sx2.test#p3']);
+  });
+
+  test('SEARCH_FALLBACK=brave skips cooled-down SearXNG during cooldown and recovers to SearXNG afterwards', async () => {
+    let now = 1_000;
+    let sxDown = true;
+    const sxCalls: string[] = [];
+    const braveCalls: string[] = [];
+
+    const sxFetch: typeof fetch = async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      sxCalls.push(url.origin);
+      if (sxDown) return searxngPayload(url.searchParams.get('q'), [], [['brave', 'too many requests']]);
+      return searxngPayload(url.searchParams.get('q'), sampleResults(12, 'https://sx.example'));
+    };
+
+    const braveClient = new BraveClient({
+      apiKey: 'brave-key',
+      timeoutMs: 5000,
+      baseUrl: 'https://brave.test',
+      fetchImpl: async (input) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        braveCalls.push(url.pathname);
+        return new Response(
+          JSON.stringify({
+            type: 'search',
+            query: { original: 'q', more_results_available: false },
+            web: {
+              results: Array.from({ length: 12 }, (_, i) => ({
+                title: `Brave ${i + 1}`,
+                url: `https://brave.example/${i + 1}`,
+                description: `Desc ${i + 1}`,
+              })),
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const c = new SearxngClient({
+      baseUrls: ['http://sx1.test'],
+      timeoutMs: 5000,
+      cooldownMs: 10_000,
+      nowFn: () => now,
+      searchFallback: 'brave',
+      braveClient,
+      fetchImpl: sxFetch,
+    });
+
+    // 1. SearXNG blacks out -> enters cooldown -> Brave serves.
+    const r1 = await c.fetchWindow({ query: 'q1', safesearch: 0 }, 1, 10);
+    assert.equal(r1.backend, 'brave');
+    assert.equal(sxCalls.length, 1);
+    assert.equal(braveCalls.length, 1);
+
+    // 2. Inside cooldown -> SearXNG is skipped completely -> Brave serves directly.
+    now = 5_000;
+    const r2 = await c.fetchWindow({ query: 'q2', safesearch: 0 }, 1, 10);
+    assert.equal(r2.backend, 'brave');
+    assert.equal(sxCalls.length, 1);
+    assert.equal(braveCalls.length, 2);
+
+    // 3. Cooldown expired & SearXNG recovered -> resumes SearXNG without hitting Brave.
+    sxDown = false;
+    now = 12_000;
+    const r3 = await c.fetchWindow({ query: 'q3', safesearch: 0 }, 1, 10);
+    assert.equal(r3.backend, 'searxng (http://sx1.test)');
+    assert.equal(sxCalls.length, 2);
+    assert.equal(braveCalls.length, 2);
+  });
+
+  test('all backends failing (SearXNG blackout + Brave error) combines details and degraded header', async () => {
+    const c = new SearxngClient({
+      baseUrls: ['http://sx1.test'],
+      timeoutMs: 5000,
+      searchFallback: 'brave',
+      fetchImpl: async () => searxngPayload('q', [], [['brave', 'Suspended: too many requests']]),
+      braveClient: new BraveClient({
+        apiKey: 'brave-key',
+        timeoutMs: 5000,
+        baseUrl: 'https://brave.test',
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ type: 'ErrorResponse', error: { code: 'RATE_LIMITED', detail: 'Quota hit' } }), {
+            status: 429,
+          }),
+      }),
+    });
+
+    await assert.rejects(
+      () => c.fetchWindow({ query: 'q', safesearch: 0 }, 1, 10),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.code === 429 &&
+        err.detail.includes('Suspended: too many requests') &&
+        err.detail.includes('Quota hit') &&
+        (err.headers?.[DEGRADED_ENGINES_HEADER] ?? '').includes('brave: Suspended: too many requests'),
+    );
+  });
+
+  test('pageno 1 with only empty-url entries + unresponsive_engines triggers blackout detection', async () => {
+    const c = new SearxngClient({
+      baseUrls: ['http://sx1.test'],
+      timeoutMs: 5000,
+      fetchImpl: async () => searxngPayload('q', [{ url: '' }], [['duckduckgo', 'CAPTCHA']]),
+    });
+
+    await assert.rejects(
+      () => c.fetchWindow({ query: 'q', safesearch: 0 }, 1, 10),
+      (err: unknown) => err instanceof ApiError && err.code === 429 && err.detail.includes('duckduckgo'),
+    );
+  });
+
+  test('non-ASCII and very long degraded engine reasons are safely sanitized in HTTP headers', async () => {
+    const longReason = `Ünîcødé error\r\ninjected: bad ${'x'.repeat(700)}`;
+    const fetchImpl: typeof fetch = async () => searxngPayload('q', [], [['engineA', longReason]]);
+
+    const config = loadConfig({ PORT: '0', SEARXNG_URL: 'http://sx1.test' });
+    const bridge = createBridge({
+      config,
+      log: false,
+      profiles: builtinProfiles(),
+      client: new SearxngClient({ baseUrls: config.searxngUrls, timeoutMs: config.timeoutMs, fetchImpl }),
+    });
+    const { port } = await bridge.listen();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/customsearch/v1?key=k&cx=default&q=test`);
+      assert.equal(res.status, 503);
+      const header = res.headers.get(DEGRADED_ENGINES_HEADER) ?? '';
+      assert.ok(header.length > 0 && header.length <= 512, `header length ${header.length} exceeded 512`);
+      assert.ok(/^[\x20-\x7e]+$/.test(header), 'header must be clean ASCII');
+      assert.ok(header.endsWith('...'));
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  test('BraveClient decodes HTML entities cleanly so htmlTitle/htmlSnippet are never double-escaped', async () => {
+    const braveClient = new BraveClient({
+      apiKey: 'brave-key',
+      timeoutMs: 5000,
+      baseUrl: 'https://brave.test',
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            type: 'search',
+            query: { original: 'devil', more_results_available: false },
+            web: {
+              results: [
+                {
+                  title: 'Devil&#x27;s Bridge &amp; &quot;Friends&quot;',
+                  url: 'https://example.com/devil',
+                  description: 'A &amp; B&#39;s guide',
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+    });
+
+    const config = loadConfig({ PORT: '0', SEARCH_BACKEND: 'brave', BRAVE_API_KEY: 'brave-key' });
+    const bridge = createBridge({ config, log: false, profiles: builtinProfiles(), brave: braveClient });
+    const { port } = await bridge.listen();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/customsearch/v1?key=k&cx=default&q=devil`);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.items[0].title, 'Devil\'s Bridge & "Friends"');
+      assert.equal(body.items[0].snippet, "A & B's guide");
+      assert.equal(body.items[0].htmlTitle, 'Devil&#39;s Bridge &amp; &quot;Friends&quot;');
+      assert.ok(!body.items[0].htmlTitle.includes('&amp;#'));
+    } finally {
+      await bridge.close();
+    }
+  });
+
+  test('URL userinfo credentials are stripped from x-cse-bridge-backend and error envelopes', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      if (url.hostname === 'sx1.test') return new Response('down', { status: 503 });
+      return searxngPayload('q', sampleResults(12));
+    };
+
+    const client = new SearxngClient({
+      baseUrls: ['http://alice:supersecret@sx1.test', 'http://bob:anothersecret@sx2.test'],
+      timeoutMs: 5000,
+      fetchImpl,
+    });
+
+    const ok = await client.fetchWindow({ query: 'q', safesearch: 0 }, 1, 10);
+    assert.equal(ok.backend, 'searxng (http://sx2.test)');
+    assert.ok(!ok.backend.includes('bob') && !ok.backend.includes('anothersecret'));
+
+    const failClient = new SearxngClient({
+      baseUrls: ['http://alice:supersecret@sx1.test'],
+      timeoutMs: 5000,
+      fetchImpl: async () => new Response('down', { status: 503 }),
+    });
+    await assert.rejects(
+      () => failClient.fetchWindow({ query: 'q', safesearch: 0 }, 1, 10),
+      (err: unknown) => err instanceof ApiError && !err.detail.includes('supersecret') && !err.detail.includes('alice'),
+    );
+  });
+});

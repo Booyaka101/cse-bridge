@@ -8,7 +8,8 @@
  */
 
 import { backendUnavailable, rateLimited } from './errors.ts';
-import { fetchBackendText } from './http.ts';
+import { fetchBackendText, stripUrlCredentials } from './http.ts';
+import { decodeEntities } from './markup.ts';
 import type { SafeLevel } from './params.ts';
 import type { SearchOptions, SearxngResult } from './searxng.ts';
 
@@ -178,6 +179,13 @@ function nonEmptyString(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
 }
 
+function cleanText(v: unknown): string | undefined {
+  const raw = nonEmptyString(v);
+  if (raw === undefined) return undefined;
+  const decoded = decodeEntities(raw).trim();
+  return decoded.length > 0 ? decoded : undefined;
+}
+
 /** Map a Brave `/res/v1/web/search` JSON payload into `SearxngResult[]`. */
 export function mapBraveWebResults(payload: unknown): BravePageResult {
   if (payload === null || typeof payload !== 'object') {
@@ -208,9 +216,9 @@ export function mapBraveWebResults(payload: unknown): BravePageResult {
     const url = nonEmptyString(r['url']);
     if (url === undefined) continue;
 
-    const title = nonEmptyString(r['title']);
-    const extra = Array.isArray(r['extra_snippets']) ? nonEmptyString(r['extra_snippets'][0]) : undefined;
-    const content = nonEmptyString(r['description']) ?? extra;
+    const title = cleanText(r['title']);
+    const extra = Array.isArray(r['extra_snippets']) ? cleanText(r['extra_snippets'][0]) : undefined;
+    const content = cleanText(r['description']) ?? extra;
     const publishedDate = nonEmptyString(r['page_age']);
 
     results.push({
@@ -252,7 +260,7 @@ export function mapBraveImageResults(payload: unknown): BravePageResult {
     const url = nonEmptyString(r['url']);
     if (url === undefined) continue;
 
-    const title = nonEmptyString(r['title']);
+    const title = cleanText(r['title']);
     const props = r['properties'] !== null && typeof r['properties'] === 'object'
       ? (r['properties'] as Record<string, unknown>)
       : undefined;
@@ -321,6 +329,7 @@ export class BraveClient {
       return { results: [], corrections: [], moreAvailable: false };
     }
 
+    const displayBase = stripUrlCredentials(this.baseUrl);
     const res = await fetchBackendText({
       fetchImpl: this.fetchImpl,
       url,
@@ -329,7 +338,7 @@ export class BraveClient {
         'X-Subscription-Token': this.apiKey,
       },
       timeoutMs: this.timeoutMs,
-      label: `Brave Search API at ${this.baseUrl}`,
+      label: `Brave Search API at ${displayBase}`,
     });
 
     if (res.status === 429) {
@@ -343,7 +352,7 @@ export class BraveClient {
     try {
       parsed = JSON.parse(res.body);
     } catch {
-      throw backendUnavailable(`Brave Search API at ${this.baseUrl} returned a body that is not JSON.`);
+      throw backendUnavailable(`Brave Search API at ${displayBase} returned a body that is not JSON.`);
     }
 
     return isImageSearch(opts) ? mapBraveImageResults(parsed) : mapBraveWebResults(parsed);

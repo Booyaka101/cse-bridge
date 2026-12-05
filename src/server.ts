@@ -14,7 +14,7 @@ import {
   BACKEND_HEADER,
   DEGRADED_ENGINES_HEADER,
   SearxngClient,
-  formatDegradedEngines,
+  formatDegradedHeader,
 } from './searxng.ts';
 import { PagemapClient } from './pagemap.ts';
 import { builtinProfiles, loadProfiles, type ProfileSet } from './profiles.ts';
@@ -146,7 +146,7 @@ export async function handleSearch(
     headers[BACKEND_HEADER] = backend;
   }
   if (degradedEngines.length > 0) {
-    headers[DEGRADED_ENGINES_HEADER] = formatDegradedEngines(degradedEngines);
+    headers[DEGRADED_ENGINES_HEADER] = formatDegradedHeader(degradedEngines);
   }
 
   // Sort before slicing: `sort=date` must reorder the whole result set, not

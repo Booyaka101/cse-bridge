@@ -17,6 +17,16 @@ export interface BackendResponse {
   body: string;
 }
 
+/** Strip URL credentials (userinfo) before logging, headers, or error messages. */
+export function stripUrlCredentials(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return rawUrl.replace(/\/\/[^/@]+@/, '//');
+  }
+}
+
 /**
  * Fetch a backend JSON endpoint with timeout and error normalization.
  * Always reads and drains the response body before returning so sockets are

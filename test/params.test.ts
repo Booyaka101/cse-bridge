@@ -251,6 +251,7 @@ describe('buildQueryString', () => {
   test('orTerms joins multiple words with OR and leaves a single word bare', () => {
     assert.equal(parse('q=widgets&cx=c&orTerms=alpha%20beta').orTerms, 'alpha beta');
     assert.equal(buildQueryString(base({ orTerms: 'alpha beta gamma' }), undefined), 'widgets (alpha OR beta OR gamma)');
+    assert.equal(buildQueryString(base({ orTerms: '"async runtime" tokio' }), undefined), 'widgets ("async runtime" OR tokio)');
     assert.equal(buildQueryString(base({ orTerms: 'alpha' }), undefined), 'widgets alpha');
     assert.equal(parse('q=widgets&cx=c&orTerms=%20%20').orTerms, undefined);
   });

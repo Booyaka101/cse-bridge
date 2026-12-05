@@ -298,7 +298,7 @@ A few behaviours are worth knowing:
 - **`num` above 10 clamps to 10** instead of erroring. Google rejects it; clamping is friendlier and keeps `start=1,11,21` loops walking.
 - **`start` above 91 returns Google's exact error envelope**, including `status: "INVALID_ARGUMENT"` and `errors[0].reason: "badRequest"`.
 - **`start=0` reads as the first page**, since Semantic Kernel's Google connector sends it. Below 0 is a 400.
-- **`dateRestrict`** (`d7`, `m6`, …) maps onto SearXNG's coarser `day`/`week`/`month`/`year` buckets, always rounding **up** — you get a superset of what you asked for, never a subset. On Brave it maps to `pd`/`pw`/`pm`/`py` for web search.
+- **`dateRestrict`** (`d7`, `m6`, …) maps onto SearXNG's coarser `day`/`week`/`month`/`year` buckets, always rounding **up**, so you get a superset of what you asked for, never a subset. On Brave it maps to `pd`/`pw`/`pm`/`py` for web search.
 - **`siteSearch`, `fileType`, `exactTerms`, `excludeTerms`, `orTerms`, `hq`** become search operators in the backend query (`orTerms` joins words as `(a OR b)`, and `hq` appends extra query terms). `siteSearch` is also checked against every result, and stays inside the cx's site list (see [Bringing your PSE over](#bringing-your-pse-over)).
 - **`gl`** is forwarded as `country` when using the Brave Search backend.
 - **`sort=date`** reorders by the `publishedDate` SearXNG attaches to news and paper results; undated results keep their relevance order and sit last.
@@ -505,9 +505,9 @@ npm test
 ```
 
 ```
-# tests 402
-# suites 61
-# pass 402
+# tests 409
+# suites 62
+# pass 409
 # fail 0
 ```
 
