@@ -32,6 +32,7 @@ export class ApiError extends Error {
   readonly detail: string;
   readonly location: string | undefined;
   readonly locationType: string | undefined;
+  readonly headers: Record<string, string> | undefined;
 
   constructor(opts: {
     code: number;
@@ -43,6 +44,7 @@ export class ApiError extends Error {
     reason: string;
     location?: string;
     locationType?: string;
+    headers?: Record<string, string>;
   }) {
     super(opts.message);
     this.name = 'ApiError';
@@ -52,6 +54,7 @@ export class ApiError extends Error {
     this.detail = opts.detail ?? opts.message;
     this.location = opts.location;
     this.locationType = opts.locationType;
+    this.headers = opts.headers;
   }
 
   toEnvelope(): GoogleApiErrorEnvelope {
@@ -111,24 +114,29 @@ export function invalidApiKey(): ApiError {
 }
 
 /** SearXNG answered 429 — it is rate limiting us (or its own upstreams are). */
-export function rateLimited(detail = 'Quota exceeded for the current request rate.'): ApiError {
+export function rateLimited(
+  detail = 'Quota exceeded for the current request rate.',
+  headers?: Record<string, string>,
+): ApiError {
   return new ApiError({
     code: 429,
     message: 'Quota exceeded for the current request rate.',
     detail,
     status: 'RESOURCE_EXHAUSTED',
     reason: 'rateLimitExceeded',
+    ...(headers ? { headers } : {}),
   });
 }
 
 /** SearXNG unreachable, timed out, or answered with something unusable. */
-export function backendUnavailable(detail: string): ApiError {
+export function backendUnavailable(detail: string, headers?: Record<string, string>): ApiError {
   return new ApiError({
     code: 503,
     message: 'The service is currently unavailable.',
     detail,
     status: 'UNAVAILABLE',
     reason: 'backendError',
+    ...(headers ? { headers } : {}),
   });
 }
 

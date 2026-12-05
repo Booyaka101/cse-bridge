@@ -160,7 +160,7 @@ SEARXNG_URL=http://localhost:8888 cse-bridge
 ```
 
 ```
-cse-bridge 1.4.0
+cse-bridge 1.5.0
   listening   http://localhost:8080
   endpoint    http://localhost:8080/customsearch/v1
   backend     http://localhost:8888
@@ -198,7 +198,11 @@ All configuration is environment variables. Every one has a working default.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `SEARXNG_URL` | `http://localhost:8888` | Your SearXNG instance. Must have `json` in `search.formats`. |
+| `SEARXNG_URL` | `http://localhost:8888` | Your SearXNG instance. Must have `json` in `search.formats`. Used when `SEARXNG_URLS` is unset. |
+| `SEARXNG_URLS` | *(unset)* | Comma-separated pool of SearXNG URLs tried in order with cooldown failover. Overrides `SEARXNG_URL` when set. |
+| `BRAVE_API_KEY` | *(unset)* | Optional Brave Search API key (`X-Subscription-Token`) for `SEARCH_BACKEND=brave` or `SEARCH_FALLBACK=brave`. |
+| `SEARCH_BACKEND` | `searxng` | Primary backend: `searxng` or `brave`. Requires `BRAVE_API_KEY` when set to `brave`. |
+| `SEARCH_FALLBACK` | `none` | Fallback when all SearXNG instances fail or blackout: `none` or `brave`. Requires `BRAVE_API_KEY` when set to `brave`. |
 | `PORT` | `8080` | Listen port. |
 | `HOST` | `0.0.0.0` | Bind address. |
 | `CSE_BRIDGE_KEYS` | *(unset)* | Comma-separated accepted `key` values. **Unset means the `key` param is not checked at all.** |
@@ -212,6 +216,15 @@ All configuration is environment variables. Every one has a working default.
 | `CSE_BRIDGE_PAGEMAP_BUDGET_MS` | `9000` | Deadline for the whole enrichment pass. Defaults to 3x the per-URL timeout. Items not reached in time come back bare. |
 | `CSE_BRIDGE_PAGEMAP_TTL_MS` | `3600000` | How long a fetched page stays cached. |
 | `CSE_BRIDGE_PAGEMAP_ALLOW_PRIVATE` | `off` | `on` lets pagemap fetch loopback and private addresses. Only needed for an intranet index. |
+
+### Failover and Brave Search BYOK
+
+Hosted or shared SearXNG containers frequently hit upstream CAPTCHAs or rate limits and answer HTTP 200 with `results: []` and populated `unresponsive_engines`. Rather than serving that blackout as an empty search result, `cse-bridge` detects `results: []` with non-empty `unresponsive_engines` on page 1, puts that SearXNG instance into a 30-second cooldown, and fails over automatically:
+
+- **Multi-instance SearXNG pool:** set `SEARXNG_URLS=http://sx1:8888,http://sx2:8888` to fail over in order across multiple instances. When page 1 returns results alongside partial `unresponsive_engines`, the bridge keeps serving those results with HTTP 200. When a genuine query has no matches (`unresponsive_engines: []`), it still returns HTTP 200 without `items`.
+- **Brave Search API (optional BYOK):** set `BRAVE_API_KEY` with `SEARCH_FALLBACK=brave` to fall back to Brave's `/res/v1/web/search` and `/res/v1/images/search` endpoints when all SearXNG instances fail or black out, or set `SEARCH_BACKEND=brave` to run directly on Brave without SearXNG.
+- **Exhausted error envelopes:** if every configured backend fails after a rate-limit or CAPTCHA blackout, the bridge returns a Google-shaped `429` (`RESOURCE_EXHAUSTED`) naming the suspended engines instead of silently returning zero items.
+- **Diagnostic headers:** responses that used failover, Brave, or hit degraded upstream engines include `x-cse-bridge-backend` and `x-cse-bridge-degraded-engines`.
 
 ### Profiles: what your `cx` means now
 
@@ -278,15 +291,16 @@ A client's `siteSearch` can narrow a cx but not widen it. `siteSearch=x` searche
 
 ## Supported parameters
 
-`key`, `cx`, `q`, `num`, `start`, `hl`, `lr`, `safe`, `siteSearch`, `siteSearchFilter`, `dateRestrict`, `fileType`, `exactTerms`, `excludeTerms`, `sort`, `searchType`, `imgSize`, `imgType`, `imgColorType`, `imgDominantColor`.
+`key`, `cx`, `q`, `num`, `start`, `hl`, `lr`, `gl`, `safe`, `siteSearch`, `siteSearchFilter`, `dateRestrict`, `fileType`, `exactTerms`, `excludeTerms`, `orTerms`, `hq`, `sort`, `searchType`, `imgSize`, `imgType`, `imgColorType`, `imgDominantColor`.
 
 A few behaviours are worth knowing:
 
 - **`num` above 10 clamps to 10** instead of erroring. Google rejects it; clamping is friendlier and keeps `start=1,11,21` loops walking.
 - **`start` above 91 returns Google's exact error envelope**, including `status: "INVALID_ARGUMENT"` and `errors[0].reason: "badRequest"`.
 - **`start=0` reads as the first page**, since Semantic Kernel's Google connector sends it. Below 0 is a 400.
-- **`dateRestrict`** (`d7`, `m6`, …) maps onto SearXNG's coarser `day`/`week`/`month`/`year` buckets, always rounding **up** — you get a superset of what you asked for, never a subset.
-- **`siteSearch`, `fileType`, `exactTerms`, `excludeTerms`** become search operators in the backend query, since SearXNG has no dedicated parameters for them. `siteSearch` is also checked against every result, and stays inside the cx's site list (see [Bringing your PSE over](#bringing-your-pse-over)).
+- **`dateRestrict`** (`d7`, `m6`, …) maps onto SearXNG's coarser `day`/`week`/`month`/`year` buckets, always rounding **up**, so you get a superset of what you asked for, never a subset. On Brave it maps to `pd`/`pw`/`pm`/`py` for web search.
+- **`siteSearch`, `fileType`, `exactTerms`, `excludeTerms`, `orTerms`, `hq`** become search operators in the backend query (`orTerms` joins words as `(a OR b)`, and `hq` appends extra query terms). `siteSearch` is also checked against every result, and stays inside the cx's site list (see [Bringing your PSE over](#bringing-your-pse-over)).
+- **`gl`** is forwarded as `country` when using the Brave Search backend.
 - **`sort=date`** reorders by the `publishedDate` SearXNG attaches to news and paper results; undated results keep their relevance order and sit last.
 - **`searchType=image`** switches to SearXNG's `images` category — see [Image search](#image-search) below. `image` is the only accepted value, exactly as on Google.
 - **`imgSize`, `imgType`, `imgColorType`, `imgDominantColor`** are validated against Google's exact enums (an out-of-enum value gets Google's 400, because Google rejects it too) and then accepted for compatibility — SearXNG has no size/type/color parameters to map them onto, so they do not filter anything. Same posture as `sort` expressions beyond `date`.
@@ -476,7 +490,7 @@ Worth knowing before you migrate:
 - **`image.thumbnailWidth` and `image.thumbnailHeight` are omitted** on image results — SearXNG does not report thumbnail dimensions, and inventing them would be worse than leaving them out (the same posture as `totalResults`). `width`, `height`, `byteSize`, `mime` and `fileFormat` appear whenever the engine reports the underlying data.
 - **The image filters (`imgSize`, `imgType`, `imgColorType`, `imgDominantColor`) validate but do not filter** — SearXNG has no backend for them.
 - **No `spelling` unless SearXNG produces a correction**; it is thinner than Google's.
-- **Result quality is your SearXNG's**, not Google's. Which engines are enabled, and whether they are being rate-limited, decides what you get. Check `unresponsive_engines` on your instance if results look thin.
+- **Result quality is your SearXNG's** (or your Brave plan's), not Google's. Which engines are enabled, and whether they are being rate-limited, decides what you get. When all engines on an instance black out on page 1, `cse-bridge` detects `unresponsive_engines`, fails over across `SEARXNG_URLS` or to Brave if configured, and otherwise returns a 429/503 naming the degraded engines. Brave Search also limits web pagination to 10 pages (`offset` 0..9) and returns up to 100 images per query without `offset` or `freshness` filtering.
 - **`sort` beyond `date`** is accepted and validated but has no backend to act on.
 - **A site list is a filter, not an index.** Google searched its index of just those sites. The bridge asks general engines and keeps what matches, so a narrow or long list returns fewer results than your PSE did. Refinement labels, boosts and weights from the PSE are not imported.
 - **Not a Google account substitute.** Nothing here talks to Google.
@@ -491,9 +505,9 @@ npm test
 ```
 
 ```
-# tests 379
-# suites 57
-# pass 379
+# tests 409
+# suites 62
+# pass 409
 # fail 0
 ```
 

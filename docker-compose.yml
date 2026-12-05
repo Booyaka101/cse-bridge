@@ -47,6 +47,10 @@ services:
       - searxng
     environment:
       SEARXNG_URL: http://searxng:8080
+      SEARXNG_URLS: ${SEARXNG_URLS:-}
+      BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+      SEARCH_BACKEND: ${SEARCH_BACKEND:-}
+      SEARCH_FALLBACK: ${SEARCH_FALLBACK:-}
       PORT: "8080"
       HOST: "0.0.0.0"
       PROFILES_FILE: /app/profiles.yml

@@ -46,6 +46,7 @@ export interface CseParams {
   start: number;
   hl: string | undefined;
   lr: string | undefined;
+  gl?: string | undefined;
   safe: SafeLevel;
   siteSearch: string | undefined;
   siteSearchFilter: 'i' | 'e' | undefined;
@@ -53,6 +54,8 @@ export interface CseParams {
   fileType: string | undefined;
   exactTerms: string | undefined;
   excludeTerms: string | undefined;
+  orTerms?: string | undefined;
+  hq?: string | undefined;
   sort: string | undefined;
   searchType: 'image' | undefined;
   imgSize: ImgSize | undefined;
@@ -207,6 +210,7 @@ export function parseParams(searchParams: URLSearchParams): CseParams {
     start,
     hl: single(searchParams, 'hl'),
     lr: single(searchParams, 'lr'),
+    gl: single(searchParams, 'gl'),
     safe,
     siteSearch,
     siteSearchFilter: rawFilter as 'i' | 'e' | undefined,
@@ -214,6 +218,8 @@ export function parseParams(searchParams: URLSearchParams): CseParams {
     fileType: single(searchParams, 'fileType'),
     exactTerms: single(searchParams, 'exactTerms'),
     excludeTerms: single(searchParams, 'excludeTerms'),
+    orTerms: single(searchParams, 'orTerms'),
+    hq: single(searchParams, 'hq'),
     sort,
     searchType,
     imgSize,
@@ -307,7 +313,16 @@ export function siteScope(
  */
 export function buildQueryString(params: CseParams, profileSites: string | readonly string[] | undefined): string {
   const sites = profileSites === undefined ? [] : typeof profileSites === 'string' ? [profileSites] : profileSites;
-  const parts: string[] = [params.q, ...siteScope(params, sites).operators];
+  const parts: string[] = [params.q];
+
+  if (params.hq) parts.push(params.hq);
+  if (params.orTerms) {
+    const terms = params.orTerms.match(/"[^"]*"|\S+/g) ?? [];
+    if (terms.length === 1) parts.push(terms[0]!);
+    else if (terms.length > 1) parts.push(`(${terms.join(' OR ')})`);
+  }
+
+  parts.push(...siteScope(params, sites).operators);
 
   if (params.fileType) parts.push(`filetype:${params.fileType}`);
   if (params.exactTerms) parts.push(`"${params.exactTerms.replace(/"/g, '')}"`);

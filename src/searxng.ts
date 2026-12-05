@@ -1,5 +1,6 @@
 /**
- * SearXNG backend client.
+ * SearXNG backend client with multi-URL failover, cooldown tracking,
+ * `unresponsive_engines` blackout detection, and optional Brave fallback.
  *
  * The JSON payload SearXNG emits is defined by `get_json_response` in
  * searx/webutils.py and is exactly:
@@ -14,15 +15,12 @@
  */
 
 import { trim } from './cache.ts';
+import type { SearchBackend, SearchFallback } from './config.ts';
+import { ApiError, backendUnavailable, rateLimited } from './errors.ts';
+import { fetchBackendText, stripUrlCredentials, trimTrailingSlashes, USER_AGENT } from './http.ts';
 import { canOverlap, matchUrl } from './profiles.ts';
-import { backendUnavailable, rateLimited } from './errors.ts';
 
-/**
- * Identifies the bridge to every host it talks to — SearXNG, and (when pagemap
- * reconstruction is on) the result pages themselves. One constant so a site
- * that wants to allow or block us only has to match one string.
- */
-export const USER_AGENT = 'cse-bridge';
+export { USER_AGENT };
 
 export interface SearxngResult {
   url: string;
@@ -56,14 +54,18 @@ export interface SearxngResponse {
   unresponsive_engines: unknown[];
 }
 
+export type DegradedEngine = [engine: string, reason: string];
+
 export interface SearchOptions {
   query: string;
   pageno: number;
   language?: string | undefined;
+  country?: string | undefined;
   safesearch: 0 | 1 | 2;
   timeRange?: 'day' | 'week' | 'month' | 'year' | null | undefined;
   engines?: string[];
   categories?: string[];
+  searchType?: 'image' | undefined;
   /**
    * Post-filter: a result is kept only if its page URL is in `sites`, in
    * `narrow`, and not in `exclude` (see matchUrl). Empty lists do not restrict.
@@ -74,8 +76,19 @@ export interface SearchOptions {
   exclude?: string[];
 }
 
+export interface FallbackSearchBackend {
+  searchPage(opts: SearchOptions): Promise<{
+    results: SearxngResult[];
+    corrections?: unknown[];
+    moreAvailable?: boolean;
+  }>;
+}
+
 export interface SearxngClientOptions {
-  baseUrl: string;
+  /** Single primary URL (kept for compatibility). */
+  baseUrl?: string;
+  /** Ordered pool of SearXNG base URLs for failover. */
+  baseUrls?: string[];
   timeoutMs: number;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
@@ -85,12 +98,26 @@ export interface SearxngClientOptions {
   cacheTtlMs?: number;
   /** Maximum number of distinct queries held in the cache. */
   cacheMax?: number;
+  /** How long a failing/degraded SearXNG URL stays in cooldown, ms. 0 disables cooldown. */
+  cooldownMs?: number;
+  /** Clock hook for deterministic cooldown tests. */
+  nowFn?: () => number;
+  /** Primary backend mode ('searxng' | 'brave'). */
+  searchBackend?: SearchBackend;
+  /** Optional fallback mode ('none' | 'brave'). */
+  searchFallback?: SearchFallback;
+  /** Optional Brave Search client when Brave is primary or fallback. */
+  braveClient?: FallbackSearchBackend;
 }
 
 /** Highest number of SearXNG pages we will walk to satisfy one CSE request. */
 export const DEFAULT_MAX_PAGES = 12;
 export const DEFAULT_CACHE_TTL_MS = 300_000;
 export const DEFAULT_CACHE_MAX = 256;
+export const DEFAULT_COOLDOWN_MS = 30_000;
+
+export const DEGRADED_ENGINES_HEADER = 'x-cse-bridge-degraded-engines';
+export const BACKEND_HEADER = 'x-cse-bridge-backend';
 
 /**
  * One query's accumulated, de-duplicated result list.
@@ -109,11 +136,79 @@ interface ResultSet {
   dropped: Set<string>;
   /** Per engine, how many of `dropped` it returned. */
   droppedBy: Map<string, number>;
+  corrections: unknown[];
   /** Highest backend page already merged in. */
   pagesFetched: number;
+  /** Separate page counter when Brave served pages for this result set. */
+  bravePagesFetched: number;
+  /** Pin follow-up pagination to the winning SearXNG URL while it stays healthy. */
+  searxngUrl: string | undefined;
+  /** Which backend kind currently backs this result set. */
+  backendKind: SearchBackend;
+  /** Human/diagnostic label of the winning backend. */
+  backendLabel: string;
+  failedOver: boolean;
+  degradedEngines: DegradedEngine[];
   /** The backend stopped producing anything new. */
   exhausted: boolean;
   expiresAt: number;
+}
+
+/** Normalize SearXNG `unresponsive_engines` tuples into `[engine, reason]` pairs. */
+export function parseUnresponsiveEngines(raw: unknown): DegradedEngine[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DegradedEngine[] = [];
+  for (const entry of raw) {
+    if (Array.isArray(entry)) {
+      const engine = typeof entry[0] === 'string' ? entry[0].trim() : '';
+      if (engine.length === 0) continue;
+      const reason = typeof entry[1] === 'string' && entry[1].trim().length > 0 ? entry[1].trim() : 'unresponsive';
+      out.push([engine, reason]);
+    } else if (typeof entry === 'string' && entry.trim().length > 0) {
+      out.push([entry.trim(), 'unresponsive']);
+    }
+  }
+  return out;
+}
+
+/** Deduplicate and format degraded engines cleanly for HTTP headers and error messages. */
+export function formatDegradedEngines(engines: readonly DegradedEngine[]): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const [engine, reason] of engines) {
+    const cleanEngine = engine.replace(/[\r\n]+/g, ' ').trim();
+    const cleanReason = reason.replace(/[\r\n]+/g, ' ').trim();
+    const item = `${cleanEngine}: ${cleanReason}`;
+    if (seen.has(item)) continue;
+    seen.add(item);
+    parts.push(item);
+  }
+  return parts.join('; ');
+}
+
+/** ASCII-safe, length-bounded header value for `x-cse-bridge-degraded-engines`. */
+export function formatDegradedHeader(engines: readonly DegradedEngine[], maxLen = 512): string {
+  const clean = formatDegradedEngines(engines)
+    .replace(/[^\x20-\x7e]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (clean.length <= maxLen) return clean;
+  return maxLen <= 3 ? clean.slice(0, maxLen) : `${clean.slice(0, maxLen - 3)}...`;
+}
+
+function isRateLimitReason(reason: string): boolean {
+  return /suspended|too many requests|rate.?limit|\b429\b|captcha/i.test(reason);
+}
+
+function mergeDegraded(target: DegradedEngine[], incoming: readonly DegradedEngine[]): void {
+  const seen = new Set(target.map(([e, r]) => `${e}\0${r}`));
+  for (const [engine, reason] of incoming) {
+    const key = `${engine}\0${reason}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      target.push([engine, reason]);
+    }
+  }
 }
 
 export function buildSearchUrl(baseUrl: string, opts: SearchOptions): string {
@@ -129,111 +224,326 @@ export function buildSearchUrl(baseUrl: string, opts: SearchOptions): string {
   return url.toString();
 }
 
+class DegradedBackendError extends Error {
+  readonly apiError: ApiError;
+  readonly degradedEngines: DegradedEngine[];
+
+  constructor(apiError: ApiError, degradedEngines: DegradedEngine[]) {
+    super(apiError.detail);
+    this.apiError = apiError;
+    this.degradedEngines = degradedEngines;
+  }
+}
+
+function combineFailures(errors: ApiError[], degradedEngines: DegradedEngine[]): ApiError {
+  const headers: Record<string, string> = {};
+  if (degradedEngines.length > 0) {
+    headers[DEGRADED_ENGINES_HEADER] = formatDegradedHeader(degradedEngines);
+  }
+  if (errors.length === 1) {
+    const only = errors[0]!;
+    if (Object.keys(headers).length === 0) return only;
+    return only.code === 429
+      ? rateLimited(only.detail, { ...only.headers, ...headers })
+      : backendUnavailable(only.detail, { ...only.headers, ...headers });
+  }
+  const detail = errors.map((e) => e.detail).join(' | ');
+  const anyRateLimited = errors.some((e) => e.code === 429);
+  const hasHeaders = Object.keys(headers).length > 0 ? headers : undefined;
+  return anyRateLimited ? rateLimited(detail, hasHeaders) : backendUnavailable(detail, hasHeaders);
+}
+
 export class SearxngClient {
   readonly baseUrl: string;
+  readonly baseUrls: string[];
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly maxPages: number;
   private readonly cacheTtlMs: number;
   private readonly cacheMax: number;
+  private readonly cooldownMs: number;
+  private readonly nowFn: () => number;
+  private readonly searchBackend: SearchBackend;
+  private readonly searchFallback: SearchFallback;
+  private readonly braveClient: FallbackSearchBackend | undefined;
+  private readonly cooldownUntil = new Map<string, number>();
   private readonly cache = new Map<string, ResultSet>();
   /** Per-query serialization of backend walks, keyed like the cache. */
   private readonly chains = new Map<string, Promise<void>>();
 
   constructor(opts: SearxngClientOptions) {
-    this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    const rawPool = opts.baseUrls && opts.baseUrls.length > 0 ? opts.baseUrls : opts.baseUrl ? [opts.baseUrl] : [];
+    const normalized = [...new Set(rawPool.map((u) => trimTrailingSlashes(u)).filter((u) => u.length > 0))];
+    if (normalized.length === 0) {
+      throw new Error('SearxngClient requires at least one baseUrl or baseUrls entry.');
+    }
+    this.baseUrls = normalized;
+    this.baseUrl = normalized[0]!;
     this.timeoutMs = opts.timeoutMs;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
     this.cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
     this.cacheMax = opts.cacheMax ?? DEFAULT_CACHE_MAX;
+    this.cooldownMs = opts.cooldownMs ?? DEFAULT_COOLDOWN_MS;
+    this.nowFn = opts.nowFn ?? Date.now;
+    this.searchBackend = opts.searchBackend ?? 'searxng';
+    this.searchFallback = opts.searchFallback ?? 'none';
+    this.braveClient = opts.braveClient;
+  }
+
+  /** Return URLs that are currently healthy (not in cooldown), in configured order. */
+  private healthyUrls(now: number): string[] {
+    return this.baseUrls.filter((u) => (this.cooldownUntil.get(u) ?? 0) <= now);
+  }
+
+  /** Return URLs ordered for a search attempt: healthy first; cooled only when no fallback exists. */
+  private candidateUrls(now: number, hasFallback: boolean): string[] {
+    const healthy = this.healthyUrls(now);
+    if (healthy.length > 0) return healthy;
+    if (hasFallback) return [];
+    // All SearXNG backends are in cooldown and there is no Brave fallback:
+    // probe earliest-expiring URLs first so recovery works immediately.
+    return [...this.baseUrls].sort((a, b) => (this.cooldownUntil.get(a) ?? 0) - (this.cooldownUntil.get(b) ?? 0));
+  }
+
+  private markDegraded(baseUrl: string): void {
+    if (this.cooldownMs > 0) {
+      this.cooldownUntil.set(baseUrl, this.nowFn() + this.cooldownMs);
+    }
+  }
+
+  private markHealthy(baseUrl: string): void {
+    this.cooldownUntil.delete(baseUrl);
+  }
+
+  /** True while `baseUrl` is in cooldown due to an earlier failure or blackout. */
+  isInCooldown(baseUrl: string): boolean {
+    const clean = trimTrailingSlashes(baseUrl);
+    return (this.cooldownUntil.get(clean) ?? 0) > this.nowFn();
   }
 
   /**
-   * Cheap liveness probe: is anything answering at SEARXNG_URL?
+   * Cheap liveness probe: is at least one configured SearXNG instance answering?
    *
    * Deliberately not a search — /healthz is polled every 30s by the container
    * healthcheck, and firing a real query at the upstream engines that often
    * would get the instance rate-limited for no diagnostic gain. Use
    * `/healthz?deep=1` when you want to prove JSON output is actually enabled.
    */
-  async ping(): Promise<void> {
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`${this.baseUrl}/`, {
-        headers: { 'User-Agent': USER_AGENT },
-        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 5000)),
-      });
-    } catch (err) {
-      const e = err as Error;
-      if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-        throw backendUnavailable(`SearXNG at ${this.baseUrl} did not respond in time.`);
+  async ping(): Promise<string> {
+    const errors: ApiError[] = [];
+    for (const baseUrl of this.baseUrls) {
+      const displayUrl = stripUrlCredentials(baseUrl);
+      try {
+        const res = await fetchBackendText({
+          fetchImpl: this.fetchImpl,
+          url: `${baseUrl}/`,
+          headers: {},
+          timeoutMs: Math.min(this.timeoutMs, 5000),
+          label: `SearXNG at ${displayUrl}`,
+        });
+        if (res.status >= 500) {
+          throw backendUnavailable(`SearXNG at ${displayUrl} returned HTTP ${res.status}.`);
+        }
+        return displayUrl;
+      } catch (err) {
+        errors.push(err instanceof ApiError ? err : backendUnavailable(`SearXNG at ${displayUrl} is unreachable.`));
       }
-      throw backendUnavailable(`SearXNG at ${this.baseUrl} is unreachable: ${e.message}`);
     }
-    if (res.status >= 500) {
-      throw backendUnavailable(`SearXNG at ${this.baseUrl} returned HTTP ${res.status}.`);
-    }
+    throw combineFailures(errors, []);
   }
 
-  /** Fetch exactly one SearXNG page. Throws ApiError on any failure. */
-  async searchPage(opts: SearchOptions): Promise<SearxngResponse> {
-    const url = buildSearchUrl(this.baseUrl, opts);
-    let res: Response;
-    try {
-      res = await this.fetchImpl(url, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': USER_AGENT,
-        },
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } catch (err) {
-      const e = err as Error;
-      if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-        throw backendUnavailable(`SearXNG at ${this.baseUrl} did not respond within ${this.timeoutMs}ms.`);
-      }
-      throw backendUnavailable(`SearXNG at ${this.baseUrl} is unreachable: ${e.message}`);
-    }
+  /** Fetch one page from one specific SearXNG URL. */
+  private async fetchOnePage(
+    baseUrl: string,
+    opts: SearchOptions,
+  ): Promise<{ response: SearxngResponse; degradedEngines: DegradedEngine[] }> {
+    const displayUrl = stripUrlCredentials(baseUrl);
+    const url = buildSearchUrl(baseUrl, opts);
+    const res = await fetchBackendText({
+      fetchImpl: this.fetchImpl,
+      url,
+      headers: { Accept: 'application/json' },
+      timeoutMs: this.timeoutMs,
+      label: `SearXNG at ${displayUrl}`,
+    });
 
     if (res.status === 429) {
-      throw rateLimited(`SearXNG at ${this.baseUrl} is rate limiting this client (HTTP 429).`);
+      throw rateLimited(`SearXNG at ${displayUrl} is rate limiting this client (HTTP 429).`);
     }
     if (res.status === 403) {
       throw backendUnavailable(
-        `SearXNG at ${this.baseUrl} refused the request (HTTP 403). Its limiter or botdetection is likely blocking this client.`,
+        `SearXNG at ${displayUrl} refused the request (HTTP 403). Its limiter or botdetection is likely blocking this client.`,
       );
     }
     if (!res.ok) {
-      throw backendUnavailable(`SearXNG at ${this.baseUrl} returned HTTP ${res.status}.`);
+      throw backendUnavailable(`SearXNG at ${displayUrl} returned HTTP ${res.status}.`);
     }
 
-    const body = await res.text().catch(() => '');
     let parsed: unknown;
     try {
-      parsed = JSON.parse(body);
+      parsed = JSON.parse(res.body);
     } catch {
       // The overwhelmingly common cause: `json` is missing from `search.formats`
       // in settings.yml, so SearXNG serves the HTML results page instead.
-      const looksLikeHtml = /^\s*<(?:!doctype|html)/i.test(body);
+      const looksLikeHtml = /^\s*<(?:!doctype|html)/i.test(res.body);
       throw backendUnavailable(
         looksLikeHtml
-          ? `SearXNG at ${this.baseUrl} returned HTML, not JSON. Enable it in settings.yml:\n  search:\n    formats:\n      - html\n      - json`
-          : `SearXNG at ${this.baseUrl} returned a body that is not JSON.`,
+          ? `SearXNG at ${displayUrl} returned HTML, not JSON. Enable it in settings.yml:\n  search:\n    formats:\n      - html\n      - json`
+          : `SearXNG at ${displayUrl} returned a body that is not JSON.`,
       );
     }
 
     if (parsed === null || typeof parsed !== 'object' || !Array.isArray((parsed as SearxngResponse).results)) {
-      throw backendUnavailable(`SearXNG at ${this.baseUrl} returned JSON without a 'results' array.`);
+      throw backendUnavailable(`SearXNG at ${displayUrl} returned JSON without a 'results' array.`);
     }
-    return parsed as SearxngResponse;
+
+    const response = parsed as SearxngResponse;
+    const degradedEngines = parseUnresponsiveEngines(response.unresponsive_engines);
+    const hasUsableResult = response.results.some((r) => typeof r?.url === 'string' && r.url.trim().length > 0);
+
+    // Page 1 returning no usable results with unresponsive_engines indicates a CAPTCHA /
+    // rate-limit blackout rather than a genuine empty query result.
+    if (opts.pageno === 1 && !hasUsableResult && degradedEngines.length > 0) {
+      const formatted = formatDegradedEngines(degradedEngines);
+      const isRate = degradedEngines.some(([, reason]) => isRateLimitReason(reason));
+      const detail = `SearXNG at ${displayUrl} returned no results; ${isRate ? 'suspended/blocked' : 'unresponsive'} engines: ${formatted}.`;
+      const headers = { [DEGRADED_ENGINES_HEADER]: formatDegradedHeader(degradedEngines) };
+      const apiError = isRate ? rateLimited(detail, headers) : backendUnavailable(detail, headers);
+      throw new DegradedBackendError(apiError, degradedEngines);
+    }
+
+    return { response, degradedEngines };
+  }
+
+  /** Fetch one SearXNG page with ordered failover across healthy/cooled pool URLs. */
+  private async searchSearxngPool(
+    opts: SearchOptions,
+    hasFallback: boolean,
+    observedDegraded: DegradedEngine[] = [],
+    preferredUrl?: string,
+  ): Promise<{
+    response: SearxngResponse;
+    backendUrl: string;
+    degradedEngines: DegradedEngine[];
+    failedOver: boolean;
+  }> {
+    let candidates = this.candidateUrls(this.nowFn(), hasFallback);
+    if (candidates.length === 0) {
+      throw backendUnavailable('All configured SearXNG instances are in cooldown.');
+    }
+    if (preferredUrl !== undefined && candidates.includes(preferredUrl)) {
+      candidates = [preferredUrl, ...candidates.filter((u) => u !== preferredUrl)];
+    }
+
+    const errors: ApiError[] = [];
+    const degradedEngines: DegradedEngine[] = [];
+
+    for (const baseUrl of candidates) {
+      const displayUrl = stripUrlCredentials(baseUrl);
+      try {
+        const { response, degradedEngines: pageDegraded } = await this.fetchOnePage(baseUrl, opts);
+        this.markHealthy(baseUrl);
+        mergeDegraded(degradedEngines, pageDegraded);
+        mergeDegraded(observedDegraded, pageDegraded);
+        const failedOver = errors.length > 0 || baseUrl !== this.baseUrls[0];
+        return { response, backendUrl: baseUrl, degradedEngines, failedOver };
+      } catch (err) {
+        this.markDegraded(baseUrl);
+        if (err instanceof DegradedBackendError) {
+          errors.push(err.apiError);
+          mergeDegraded(degradedEngines, err.degradedEngines);
+          mergeDegraded(observedDegraded, err.degradedEngines);
+        } else if (err instanceof ApiError) {
+          errors.push(err);
+        } else {
+          errors.push(backendUnavailable(`SearXNG at ${displayUrl} failed: ${(err as Error).message}`));
+        }
+      }
+    }
+
+    throw combineFailures(errors, degradedEngines);
+  }
+
+  /** Fetch one page from the active backend in `set`, failing over to Brave if configured. */
+  private async fetchNextPage(
+    set: ResultSet,
+    opts: Omit<SearchOptions, 'pageno'>,
+    activeBrave: FallbackSearchBackend | undefined,
+    hasBraveFallback: boolean,
+  ): Promise<{ results: SearxngResult[]; corrections: unknown[]; moreAvailable: boolean }> {
+    const fetchBrave = async (markFailover: boolean): Promise<{ results: SearxngResult[]; corrections: unknown[]; moreAvailable: boolean }> => {
+      if (activeBrave === undefined) {
+        throw backendUnavailable('SEARCH_BACKEND=brave requires BRAVE_API_KEY to be configured.');
+      }
+      const bravePage = set.bravePagesFetched + 1;
+      const res = await activeBrave.searchPage({ ...opts, pageno: bravePage });
+      set.backendKind = 'brave';
+      set.backendLabel = 'brave';
+      if (markFailover) set.failedOver = true;
+      set.bravePagesFetched = bravePage;
+      set.pagesFetched += 1;
+      return {
+        results: res.results,
+        corrections: res.corrections ?? [],
+        moreAvailable: res.moreAvailable ?? true,
+      };
+    };
+
+    if (set.backendKind === 'brave') {
+      return fetchBrave(false);
+    }
+
+    const page = set.pagesFetched + 1;
+    if (this.candidateUrls(this.nowFn(), hasBraveFallback).length === 0 && hasBraveFallback) {
+      return fetchBrave(true);
+    }
+
+    try {
+      const res = await this.searchSearxngPool(
+        { ...opts, pageno: page },
+        hasBraveFallback,
+        set.degradedEngines,
+        set.searxngUrl,
+      );
+      set.pagesFetched = page;
+      set.searxngUrl = res.backendUrl;
+      set.backendLabel = `searxng (${stripUrlCredentials(res.backendUrl)})`;
+      if (res.failedOver) set.failedOver = true;
+      return {
+        results: res.response.results,
+        corrections: res.response.corrections ?? [],
+        moreAvailable: true,
+      };
+    } catch (searxngErr) {
+      const apiErr = searxngErr instanceof ApiError ? searxngErr : backendUnavailable(String(searxngErr));
+      if (!hasBraveFallback) {
+        if (set.degradedEngines.length > 0) {
+          const headers = { ...apiErr.headers, [DEGRADED_ENGINES_HEADER]: formatDegradedHeader(set.degradedEngines) };
+          throw apiErr.code === 429 ? rateLimited(apiErr.detail, headers) : backendUnavailable(apiErr.detail, headers);
+        }
+        throw apiErr;
+      }
+      try {
+        return await fetchBrave(true);
+      } catch (braveErr) {
+        const bErr = braveErr instanceof ApiError ? braveErr : backendUnavailable(String(braveErr));
+        throw combineFailures([apiErr, bErr], set.degradedEngines);
+      }
+    }
+  }
+
+  /** Fetch exactly one SearXNG page (failing over across `baseUrls`). Throws ApiError on any failure. */
+  async searchPage(opts: SearchOptions): Promise<SearxngResponse> {
+    const { response } = await this.searchSearxngPool(opts, false);
+    return response;
   }
 
   /**
    * Collect a stable, de-duplicated result list long enough to cover the
    * 1-based window [start, start+num-1].
    *
-   * We always walk from SearXNG page 1. That costs extra backend calls for deep
+   * We always walk from page 1. That costs extra backend calls for deep
    * pages, but it is the only way `start=1`, `start=11` and `start=21` return
    * DISJOINT link sets: SearXNG merges several engines per page, so its page
    * boundaries do not line up with Google's 10-per-page windows, and paging
@@ -243,6 +553,11 @@ export class SearxngClient {
     opts: Omit<SearchOptions, 'pageno'>,
     start: number,
     num: number,
+    overrides?: {
+      searchBackend?: SearchBackend;
+      searchFallback?: SearchFallback;
+      braveClient?: FallbackSearchBackend;
+    },
   ): Promise<{
     results: SearxngResult[];
     window: SearxngResult[];
@@ -253,9 +568,17 @@ export class SearxngClient {
     dropped: number;
     /** The same results by the engine that returned them, most first. */
     droppedBy: [engine: string, count: number][];
+    corrections: unknown[];
+    backend: string;
+    failedOver: boolean;
+    degradedEngines: DegradedEngine[];
   }> {
     const needed = start - 1 + num;
-    const key = cacheKey(opts);
+    const activeBackend = overrides?.searchBackend ?? this.searchBackend;
+    const activeFallback = overrides?.searchFallback ?? this.searchFallback;
+    const activeBrave = overrides?.braveClient ?? this.braveClient;
+    const hasBraveFallback = activeBackend === 'searxng' && activeFallback === 'brave' && activeBrave !== undefined;
+    const key = cacheKey(opts, activeBackend);
     let pagesFetchedNow = 0;
 
     // Serialize the backend walk per query. Without this, a client firing
@@ -263,26 +586,42 @@ export class SearxngClient {
     // build their own competing result set, and the pages could overlap again.
     const prior = this.chains.get(key);
     const run = async (): Promise<ResultSet> => {
-      const now = Date.now();
+      const now = this.nowFn();
       let set = this.cacheTtlMs > 0 ? this.cache.get(key) : undefined;
       if (set !== undefined && set.expiresAt <= now) {
         this.cache.delete(key);
         set = undefined;
       }
       if (set === undefined) {
-        set = { results: [], seen: new Set(), dropped: new Set(), droppedBy: new Map(), pagesFetched: 0, exhausted: false, expiresAt: now + this.cacheTtlMs };
+        set = {
+          results: [],
+          seen: new Set(),
+          dropped: new Set(),
+          droppedBy: new Map(),
+          corrections: [],
+          pagesFetched: 0,
+          bravePagesFetched: 0,
+          searxngUrl: undefined,
+          backendKind: activeBackend,
+          backendLabel: activeBackend === 'brave' ? 'brave' : `searxng (${stripUrlCredentials(this.baseUrl)})`,
+          failedOver: false,
+          degradedEngines: [],
+          exhausted: false,
+          expiresAt: now + this.cacheTtlMs,
+        };
       }
 
       if (!canOverlap(opts.narrow ?? [], opts.sites ?? [])) set.exhausted = true;
 
       // Resume from wherever the cached set stopped; fetch only what is missing.
       while (!set.exhausted && set.results.length <= needed && set.pagesFetched < this.maxPages) {
-        const page = set.pagesFetched + 1;
-        const res = await this.searchPage({ ...opts, pageno: page });
-        set.pagesFetched = page;
+        const next = await this.fetchNextPage(set, opts, activeBrave, hasBraveFallback);
         pagesFetchedNow++;
+        if (set.corrections.length === 0 && next.corrections.length > 0) {
+          set.corrections = next.corrections;
+        }
         let fresh = 0;
-        for (const r of res.results) {
+        for (const r of next.results) {
           if (typeof r?.url !== 'string' || r.url.length === 0) continue;
           const norm = dedupeKey(r);
           // Filter before de-duplicating: an off-list copy of an image must not
@@ -300,8 +639,8 @@ export class SearxngClient {
           set.results.push(r);
           fresh++;
         }
-        // Nothing new on this page, kept or dropped: the backend has run dry.
-        if (fresh === 0) {
+        // Nothing new on this page (kept or dropped), or backend signalled no more pages.
+        if (fresh === 0 || !next.moreAvailable) {
           set.exhausted = true;
           break;
         }
@@ -341,6 +680,10 @@ export class SearxngClient {
       cached: pagesFetchedNow === 0,
       dropped: set.dropped.size,
       droppedBy: [...set.droppedBy].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+      corrections: set.corrections,
+      backend: set.backendLabel,
+      failedOver: set.failedOver,
+      degradedEngines: set.degradedEngines,
     };
   }
 
@@ -360,13 +703,16 @@ function inScope(url: string, opts: Omit<SearchOptions, 'pageno'>): boolean {
  * includes the site lists: past MAX_SITE_OPERATORS two profiles send the same
  * query string and differ only in what the post-filter keeps.
  */
-export function cacheKey(opts: Omit<SearchOptions, 'pageno'>): string {
+export function cacheKey(opts: Omit<SearchOptions, 'pageno'>, backend: SearchBackend = 'searxng'): string {
   const sorted = (list: string[] | undefined): string[] => [...(list ?? [])].sort();
   return JSON.stringify([
+    backend,
     opts.query,
     opts.language ?? '',
+    opts.country ?? '',
     opts.safesearch,
     opts.timeRange ?? '',
+    opts.searchType ?? '',
     (opts.engines ?? []).join(','),
     (opts.categories ?? []).join(','),
     sorted(opts.sites),
