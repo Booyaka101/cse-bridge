@@ -40,6 +40,13 @@ ENVIRONMENT
   SEARXNG_URL             Base URL of your SearXNG instance
                           (default http://localhost:8888). Its settings.yml
                           must list 'json' under search.formats.
+  SEARXNG_URLS            Comma-separated list of SearXNG URLs for failover.
+                          Takes precedence over SEARXNG_URL when set.
+  BRAVE_API_KEY           Optional Brave Search API key (X-Subscription-Token)
+                          for SEARCH_BACKEND=brave or SEARCH_FALLBACK=brave.
+  SEARCH_BACKEND          Primary backend: 'searxng' (default) or 'brave'.
+  SEARCH_FALLBACK         Fallback when SearXNG fails or is degraded:
+                          'none' (default) or 'brave'.
   PORT                    Listen port (default 8080)
   HOST                    Bind address (default 0.0.0.0)
   CSE_BRIDGE_KEYS         Comma-separated list of accepted 'key' values.
@@ -151,11 +158,16 @@ async function main() {
   }
 
   const shown = address.host === '0.0.0.0' || address.host === '::' ? 'localhost' : address.host;
+  const backendLine =
+    bridge.config.searchBackend === 'brave'
+      ? 'brave (https://api.search.brave.com)'
+      : bridge.config.searxngUrls.join(', ') +
+        (bridge.config.searchFallback === 'brave' ? ' (fallback: brave)' : '');
   process.stdout.write(
     `cse-bridge ${pkg.version}\n` +
       `  listening   http://${shown}:${address.port}\n` +
       `  endpoint    http://${shown}:${address.port}/customsearch/v1\n` +
-      `  backend     ${bridge.config.searxngUrl}\n` +
+      `  backend     ${backendLine}\n` +
       `  profiles    ${bridge.profiles.names().join(', ')}` +
       `${bridge.profiles.source ? ` (from ${bridge.profiles.source})` : ' (built-in default)'}\n` +
       `  auth        ${bridge.config.keys.size > 0 ? `${bridge.config.keys.size} key(s) required` : 'disabled (any key accepted)'}\n` +

@@ -396,7 +396,7 @@ Go through this list against your own code — these are the places a drop-in sw
 | `searchType=image` | Supported | Supported (v1.1.0+) | `link` is the image, `image.contextLink` the page, as on Google. `imgSize`/`imgType`/`imgColorType`/`imgDominantColor` validate against Google's enums but do not filter — SearXNG has no backend for them. `image.thumbnailWidth`/`thumbnailHeight` are omitted. |
 | `spelling` | Google's corrections | Only when SearXNG emits one | Thinner. |
 | `sort` | Several sort expressions | Only `date` / `date:a` / `date:d` act | Others are accepted, then ignored. |
-| Rate limits | 100 free queries/day, then paid | Whatever your SearXNG and its upstream engines tolerate | You now own this. |
+| Rate limits | 100 free queries/day, then paid | Whatever your SearXNG instances (`SEARXNG_URLS`) and upstream engines tolerate, plus optional `BRAVE_API_KEY` fallback (`SEARCH_FALLBACK=brave`) or direct mode (`SEARCH_BACKEND=brave`) | You control capacity and fallback. |
 | Site-restricted `cx` | Searched Google's index of just those sites | Asks general engines, keeps only on-list results (v1.3.0+) | A narrow or long site list returns fewer results than it did on Google. |
 | `/customsearch/v1/siterestrict` | Shut down in January 2025 | Served, same as `/customsearch/v1` (v1.4.0+) | Code still calling `cse.siterestrict.list` works again after the usual repoint. |
 | `promotions`, `context` | Present for some PSEs | Absent | Rarely used. |
@@ -449,13 +449,13 @@ SearXNG's limiter or bot detection is blocking the bridge. Set `limiter: false` 
 
 **`429` with `RESOURCE_EXHAUSTED`**
 
-Your SearXNG is rate limiting, usually because its upstream engines are. Check `unresponsive_engines` in a direct SearXNG query:
+Your SearXNG is rate limiting, or every engine on it blacked out (`results: []` with non-empty `unresponsive_engines`). Check the `x-cse-bridge-degraded-engines` response header or query SearXNG directly:
 
 ```bash
 curl 'http://localhost:8888/search?q=test&format=json' | jq .unresponsive_engines
 ```
 
-You will often see entries like `["brave", "Suspended: too many requests"]`. Enable more engines, or slow down.
+You will often see entries like `["brave", "Suspended: too many requests"]`. Add backup instances via `SEARXNG_URLS`, set `SEARCH_FALLBACK=brave` with `BRAVE_API_KEY`, enable more engines, or slow down.
 
 **`403` "The request is missing a valid API key."**
 

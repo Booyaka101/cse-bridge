@@ -505,9 +505,35 @@ describe('config', () => {
   test('defaults are usable with an empty environment', () => {
     const c = loadConfig({});
     assert.equal(c.searxngUrl, 'http://localhost:8888');
+    assert.deepEqual(c.searxngUrls, ['http://localhost:8888']);
+    assert.equal(c.braveApiKey, undefined);
+    assert.equal(c.searchBackend, 'searxng');
+    assert.equal(c.searchFallback, 'none');
     assert.equal(c.port, 8080);
     assert.equal(c.keys.size, 0);
     assert.equal(c.profilesFile, 'profiles.yml');
+  });
+
+  test('empty-string env vars (as docker-compose passes) still yield defaults', () => {
+    const c = loadConfig({
+      SEARXNG_URLS: '',
+      BRAVE_API_KEY: '',
+      SEARCH_BACKEND: '',
+      SEARCH_FALLBACK: '',
+    });
+    assert.deepEqual(c.searxngUrls, ['http://localhost:8888']);
+    assert.equal(c.braveApiKey, undefined);
+    assert.equal(c.searchBackend, 'searxng');
+    assert.equal(c.searchFallback, 'none');
+  });
+
+  test('SEARXNG_URLS parses, trims, deduplicates and overrides SEARXNG_URL', () => {
+    const c = loadConfig({
+      SEARXNG_URL: 'http://ignored:9999',
+      SEARXNG_URLS: ' http://sx1:8888/ , http://sx2:8889/searx// , http://sx1:8888 ',
+    });
+    assert.deepEqual(c.searxngUrls, ['http://sx1:8888', 'http://sx2:8889/searx']);
+    assert.equal(c.searxngUrl, 'http://sx1:8888');
   });
 
   test('a trailing slash on SEARXNG_URL does not produce a double slash', () => {
@@ -518,9 +544,26 @@ describe('config', () => {
   test('bad configuration fails loudly at startup', () => {
     assert.throws(() => loadConfig({ SEARXNG_URL: 'not a url' }), ConfigError);
     assert.throws(() => loadConfig({ SEARXNG_URL: 'ftp://host' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARXNG_URLS: 'http://ok:8888, ftp://bad' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARXNG_URLS: ' , ' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARCH_BACKEND: 'duckduckgo' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARCH_FALLBACK: 'bing' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARCH_BACKEND: 'brave' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARCH_BACKEND: 'brave', BRAVE_API_KEY: '   ' }), ConfigError);
+    assert.throws(() => loadConfig({ SEARCH_FALLBACK: 'brave' }), ConfigError);
     assert.throws(() => loadConfig({ PORT: 'eighty' }), ConfigError);
     assert.throws(() => loadConfig({ PORT: '99999' }), ConfigError);
     assert.throws(() => loadConfig({ CSE_BRIDGE_TIMEOUT_MS: '0' }), ConfigError);
+  });
+
+  test('SEARCH_BACKEND=brave and SEARCH_FALLBACK=brave accept a valid key', () => {
+    const primary = loadConfig({ SEARCH_BACKEND: 'brave', BRAVE_API_KEY: ' bsa-secret ' });
+    assert.equal(primary.searchBackend, 'brave');
+    assert.equal(primary.braveApiKey, 'bsa-secret');
+
+    const fallback = loadConfig({ SEARCH_FALLBACK: 'BRAVE', BRAVE_API_KEY: 'bsa-secret' });
+    assert.equal(fallback.searchFallback, 'brave');
+    assert.equal(fallback.braveApiKey, 'bsa-secret');
   });
 
   test('CSE_BRIDGE_KEYS is split, trimmed and de-blanked', () => {

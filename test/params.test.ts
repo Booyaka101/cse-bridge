@@ -247,6 +247,27 @@ describe('buildQueryString', () => {
       'widgets site:x.com filetype:pdf "foo" -bar',
     );
   });
+
+  test('orTerms joins multiple words with OR and leaves a single word bare', () => {
+    assert.equal(parse('q=widgets&cx=c&orTerms=alpha%20beta').orTerms, 'alpha beta');
+    assert.equal(buildQueryString(base({ orTerms: 'alpha beta gamma' }), undefined), 'widgets (alpha OR beta OR gamma)');
+    assert.equal(buildQueryString(base({ orTerms: 'alpha' }), undefined), 'widgets alpha');
+    assert.equal(parse('q=widgets&cx=c&orTerms=%20%20').orTerms, undefined);
+  });
+
+  test('hq appends extra query terms and gl is parsed when present', () => {
+    const parsed = parse('q=widgets&cx=c&hq=rust%20guide&gl=de');
+    assert.equal(parsed.hq, 'rust guide');
+    assert.equal(parsed.gl, 'de');
+    assert.equal(buildQueryString(base({ hq: 'rust guide' }), undefined), 'widgets rust guide');
+    assert.equal(
+      buildQueryString(
+        base({ hq: 'rust', orTerms: 'tokio smol', siteSearch: 'docs.rs', fileType: 'pdf', exactTerms: 'async', excludeTerms: 'legacy' }),
+        undefined,
+      ),
+      'widgets rust (tokio OR smol) site:docs.rs filetype:pdf "async" -legacy',
+    );
+  });
 });
 
 describe('pageForStart', () => {

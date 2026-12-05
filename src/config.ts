@@ -7,9 +7,20 @@
 
 import { DEFAULT_PAGEMAP_MAX, DEFAULT_PAGEMAP_TIMEOUT_MS, DEFAULT_PAGEMAP_TTL_MS } from './pagemap.ts';
 
+export type SearchBackend = 'searxng' | 'brave';
+export type SearchFallback = 'none' | 'brave';
+
 export interface Config {
-  /** Base URL of the SearXNG instance to proxy, no trailing slash. */
+  /** Primary base URL of the SearXNG instance to proxy, no trailing slash. */
   searxngUrl: string;
+  /** Ordered pool of SearXNG base URLs for failover (contains at least one URL). */
+  searxngUrls: string[];
+  /** Optional Brave Search API subscription token (`X-Subscription-Token`). */
+  braveApiKey: string | undefined;
+  /** Primary search backend: self-hosted SearXNG (default) or Brave Search API. */
+  searchBackend: SearchBackend;
+  /** Optional fallback when all SearXNG instances fail or are degraded. */
+  searchFallback: SearchFallback;
   /** TCP port the bridge listens on. */
   port: number;
   /** Interface the bridge binds to. */
@@ -50,6 +61,8 @@ export interface Config {
 
 const DEFAULTS = {
   searxngUrl: 'http://localhost:8888',
+  searchBackend: 'searxng' as SearchBackend,
+  searchFallback: 'none' as SearchFallback,
   port: 8080,
   host: '0.0.0.0',
   profilesFile: 'profiles.yml',
@@ -125,6 +138,24 @@ function parseToggle(raw: string | undefined, name: string, fallback: boolean): 
   throw new ConfigError(`${name} must be on or off (true/false and 1/0 also work), got ${JSON.stringify(raw)}`);
 }
 
+function parseEnum<T extends string>(raw: string | undefined, name: string, allowed: readonly T[], fallback: T): T {
+  if (raw === undefined || raw === '') return fallback;
+  const value = raw.trim().toLowerCase();
+  if (allowed.includes(value as T)) return value as T;
+  throw new ConfigError(`${name} must be one of ${allowed.join(', ')}, got ${JSON.stringify(raw)}`);
+}
+
+function parseUrlList(raw: string, name: string): string[] {
+  const entries = raw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  if (entries.length === 0) {
+    throw new ConfigError(`${name} must contain at least one http(s) URL, got ${JSON.stringify(raw)}`);
+  }
+  return [...new Set(entries.map((entry) => parseUrl(entry, name, '')))];
+}
+
 /** Parse a process environment into a validated Config. Throws ConfigError. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const keys = new Set(
@@ -133,6 +164,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .map((k) => k.trim())
       .filter((k) => k.length > 0),
   );
+
+  const rawUrls = env['SEARXNG_URLS'];
+  const searxngUrls =
+    rawUrls !== undefined && rawUrls !== ''
+      ? parseUrlList(rawUrls, 'SEARXNG_URLS')
+      : [parseUrl(env['SEARXNG_URL'], 'SEARXNG_URL', DEFAULTS.searxngUrl)];
+  const searxngUrl = searxngUrls[0]!;
+
+  const rawBraveKey = env['BRAVE_API_KEY']?.trim();
+  const braveApiKey = rawBraveKey !== undefined && rawBraveKey.length > 0 ? rawBraveKey : undefined;
+  const searchBackend = parseEnum(env['SEARCH_BACKEND'], 'SEARCH_BACKEND', ['searxng', 'brave'] as const, DEFAULTS.searchBackend);
+  const searchFallback = parseEnum(env['SEARCH_FALLBACK'], 'SEARCH_FALLBACK', ['none', 'brave'] as const, DEFAULTS.searchFallback);
+
+  if (searchBackend === 'brave' && braveApiKey === undefined) {
+    throw new ConfigError('SEARCH_BACKEND=brave requires BRAVE_API_KEY to be set.');
+  }
+  if (searchFallback === 'brave' && braveApiKey === undefined) {
+    throw new ConfigError('SEARCH_FALLBACK=brave requires BRAVE_API_KEY to be set.');
+  }
 
   // The enrichment budget defaults to a multiple of the per-URL timeout, so it
   // has to be resolved before the object literal.
@@ -143,7 +193,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   );
 
   return {
-    searxngUrl: parseUrl(env['SEARXNG_URL'], 'SEARXNG_URL', DEFAULTS.searxngUrl),
+    searxngUrl,
+    searxngUrls,
+    braveApiKey,
+    searchBackend,
+    searchFallback,
     port: parsePort(env['PORT'], 'PORT', DEFAULTS.port),
     host: env['HOST'] && env['HOST'] !== '' ? env['HOST'] : DEFAULTS.host,
     keys,

@@ -2,6 +2,22 @@
 
 All notable changes to cse-bridge. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [1.5.0] - 2026-12-05
+
+### Added
+
+- **Multi-URL SearXNG failover (`SEARXNG_URLS`) and cooldown tracking.** Pass a comma-separated list of `http://` or `https://` URLs to `SEARXNG_URLS` (falling back to `SEARXNG_URL` when unset). Failing or degraded instances enter a 30-second cooldown so subsequent requests route straight to healthy backends, and recover automatically when the cooldown expires. `/healthz` stays healthy while at least one pool member responds.
+- **`unresponsive_engines` blackout detection.** When page 1 from SearXNG returns `results: []` with non-empty `unresponsive_engines`, `cse-bridge` treats that instance as degraded instead of returning a misleading HTTP 200 empty search result. It fails over to the next SearXNG instance or Brave fallback, or throws a Google-envelope `429` (`RESOURCE_EXHAUSTED`) or `503` (`UNAVAILABLE`) naming the suspended engines. Partial results (`results.length > 0` with `unresponsive_engines`) still return 200, and genuine zero-result queries (`unresponsive_engines: []`) stay 200 without `items`.
+- **Optional Brave Search BYOK backend (`src/brave.ts`).** Configure `BRAVE_API_KEY` with `SEARCH_BACKEND=brave` (primary) or `SEARCH_FALLBACK=brave` (failover) to query Brave's `/res/v1/web/search` and `/res/v1/images/search` endpoints via `X-Subscription-Token`. Translates query, `gl` country, `lr`/`hl` language, `safesearch` (`off`/`moderate`/`strict` on web, `off`/`strict` on images), and `dateRestrict` freshness (`pd`/`pw`/`pm`/`py`) into `SearxngResult[]` so `map.ts`, site post-filtering, and `pagemap.ts` work identically. Startup fails fast with `ConfigError` when Brave mode or fallback is enabled without `BRAVE_API_KEY`.
+- **Diagnostic response headers.** `x-cse-bridge-backend` and `x-cse-bridge-degraded-engines` are emitted when failover, Brave serving, or upstream engine degradation occurs.
+- **`orTerms`, `hq`, and `gl` parameter support in `src/params.ts`.** Multi-word `orTerms` joins terms as `(a OR b)`, `hq` appends additional query terms, and `gl` passes country context to Brave Search.
+
+### Changed
+
+- `SearxngClient` accepts `baseUrls`, `cooldownMs`, `searchBackend`, `searchFallback`, and `braveClient`, and exports `parseUnresponsiveEngines` and `formatDegradedEngines`. `searchPage()` fails over across `baseUrls`, and `fetchWindow()` pins a query's cached result set to the winning backend so follow-up pages stay disjoint.
+- `ApiError` accepts optional diagnostic `headers` forwarded on error responses such as `429` blackouts.
+- Updated `bin/cse-bridge.js` `--help`, startup banner, and `docker-compose.yml` to expose `SEARXNG_URLS`, `BRAVE_API_KEY`, `SEARCH_BACKEND`, and `SEARCH_FALLBACK`.
+
 ## [1.4.0] - 2026-09-27
 
 ### Added
