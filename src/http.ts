@@ -17,11 +17,18 @@ export interface BackendResponse {
   body: string;
 }
 
+/** Strip trailing forward slashes without regex backtracking. */
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /** Strip URL credentials (userinfo) before logging, headers, or error messages. */
 export function stripUrlCredentials(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
-    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+    return parsed.origin + trimTrailingSlashes(parsed.pathname);
   } catch {
     return rawUrl.replace(/\/\/[^/@]+@/, '//');
   }

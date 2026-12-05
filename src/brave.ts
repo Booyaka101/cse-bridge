@@ -8,7 +8,7 @@
  */
 
 import { backendUnavailable, rateLimited } from './errors.ts';
-import { fetchBackendText, stripUrlCredentials } from './http.ts';
+import { fetchBackendText, stripUrlCredentials, trimTrailingSlashes } from './http.ts';
 import { decodeEntities } from './markup.ts';
 import type { SafeLevel } from './params.ts';
 import type { SearchOptions, SearxngResult } from './searxng.ts';
@@ -128,7 +128,7 @@ export function buildBraveSearchUrl(
     count?: number;
   },
 ): string | null {
-  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const cleanBase = trimTrailingSlashes(baseUrl);
   const image = isImageSearch(opts);
   const country = countryToBrave(opts.country);
   const searchLang = languageToBrave(opts.language);
@@ -318,7 +318,7 @@ export class BraveClient {
   constructor(opts: BraveClientOptions) {
     this.apiKey = opts.apiKey;
     this.timeoutMs = opts.timeoutMs;
-    this.baseUrl = (opts.baseUrl ?? BRAVE_BASE_URL).replace(/\/+$/, '');
+    this.baseUrl = trimTrailingSlashes(opts.baseUrl ?? BRAVE_BASE_URL);
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 

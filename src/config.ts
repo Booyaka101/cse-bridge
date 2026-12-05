@@ -5,6 +5,7 @@
  * needs no configuration at all.
  */
 
+import { trimTrailingSlashes } from './http.ts';
 import { DEFAULT_PAGEMAP_MAX, DEFAULT_PAGEMAP_TIMEOUT_MS, DEFAULT_PAGEMAP_TTL_MS } from './pagemap.ts';
 
 export type SearchBackend = 'searxng' | 'brave';
@@ -124,7 +125,7 @@ export function parseUrl(raw: string | undefined, name: string, fallback: string
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new ConfigError(`${name} must use http:// or https://, got ${JSON.stringify(value)}`);
   }
-  return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  return parsed.origin + trimTrailingSlashes(parsed.pathname);
 }
 
 const TRUE_WORDS = ['on', 'true', 'yes', '1'];

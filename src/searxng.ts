@@ -17,7 +17,7 @@
 import { trim } from './cache.ts';
 import type { SearchBackend, SearchFallback } from './config.ts';
 import { ApiError, backendUnavailable, rateLimited } from './errors.ts';
-import { fetchBackendText, stripUrlCredentials, USER_AGENT } from './http.ts';
+import { fetchBackendText, stripUrlCredentials, trimTrailingSlashes, USER_AGENT } from './http.ts';
 import { canOverlap, matchUrl } from './profiles.ts';
 
 export { USER_AGENT };
@@ -273,7 +273,7 @@ export class SearxngClient {
 
   constructor(opts: SearxngClientOptions) {
     const rawPool = opts.baseUrls && opts.baseUrls.length > 0 ? opts.baseUrls : opts.baseUrl ? [opts.baseUrl] : [];
-    const normalized = [...new Set(rawPool.map((u) => u.replace(/\/+$/, '')).filter((u) => u.length > 0))];
+    const normalized = [...new Set(rawPool.map((u) => trimTrailingSlashes(u)).filter((u) => u.length > 0))];
     if (normalized.length === 0) {
       throw new Error('SearxngClient requires at least one baseUrl or baseUrls entry.');
     }
@@ -318,7 +318,7 @@ export class SearxngClient {
 
   /** True while `baseUrl` is in cooldown due to an earlier failure or blackout. */
   isInCooldown(baseUrl: string): boolean {
-    const clean = baseUrl.replace(/\/+$/, '');
+    const clean = trimTrailingSlashes(baseUrl);
     return (this.cooldownUntil.get(clean) ?? 0) > this.nowFn();
   }
 
