@@ -404,7 +404,7 @@ async function probeBackend(
   }
 }
 
-export const VERSION = '1.5.0';
+export const VERSION = '1.6.0';
 
 /** Build a bridge from process.env. Used by bin/cse-bridge.js. */
 export function bridgeFromEnv(env: NodeJS.ProcessEnv = process.env): Bridge {

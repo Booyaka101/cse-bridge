@@ -760,11 +760,11 @@ describe('CLI version and config errors', () => {
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 
-  test('--version and --help match 1.5.0 and new env vars', () => {
+  test('--version and --help match 1.6.0 and new env vars', () => {
     const ver = spawnSync(process.execPath, [bin, '--version'], { encoding: 'utf8' });
     assert.equal(ver.status, 0);
     assert.equal(ver.stdout.trim(), VERSION);
-    assert.equal(ver.stdout.trim(), '1.5.0');
+    assert.equal(ver.stdout.trim(), '1.6.0');
 
     const help = spawnSync(process.execPath, [bin, '--help'], { encoding: 'utf8' });
     assert.equal(help.status, 0);
