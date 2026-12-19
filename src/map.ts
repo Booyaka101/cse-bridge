@@ -178,11 +178,15 @@ export function mapItem(result: SearxngResult): CseItem | null {
  * omitted one.
  */
 export function parseResolution(resolution: unknown): { width: number; height: number } | undefined {
-  if (typeof resolution !== 'string') return undefined;
-  const m = /(\d+)\s*[x×]\s*(\d+)/.exec(resolution);
-  if (!m) return undefined;
-  const width = Number(m[1]);
-  const height = Number(m[2]);
+  if (typeof resolution !== 'string' || resolution.length === 0 || resolution.length > 64) return undefined;
+  const trimmed = resolution.trim();
+  const sep = trimmed.search(/[x×]/i);
+  if (sep <= 0) return undefined;
+  const left = trimmed.slice(0, sep).trim();
+  const right = trimmed.slice(sep + 1).trim();
+  if (!/^\d+$/.test(left) || !/^\d+$/.test(right)) return undefined;
+  const width = Number(left);
+  const height = Number(right);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
   return { width, height };
 }
