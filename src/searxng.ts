@@ -1,6 +1,6 @@
 /**
  * SearXNG backend client with multi-URL failover, cooldown tracking,
- * `unresponsive_engines` blackout detection, and optional Brave fallback.
+ * `unresponsive_engines` blackout detection, and optional Brave/Serper fallback.
  *
  * The JSON payload SearXNG emits is defined by `get_json_response` in
  * searx/webutils.py and is exactly:
@@ -34,6 +34,8 @@ export interface SearxngResult {
   /** Image results only (categories=images) — see docs/dev/result_types/main/image. */
   img_src?: string;
   thumbnail_src?: string;
+  thumbnail_width?: number;
+  thumbnail_height?: number;
   /** e.g. `"1920 x 1080"`. */
   resolution?: string;
   /** e.g. `"jpg"`, `"png"`. */
@@ -102,12 +104,14 @@ export interface SearxngClientOptions {
   cooldownMs?: number;
   /** Clock hook for deterministic cooldown tests. */
   nowFn?: () => number;
-  /** Primary backend mode ('searxng' | 'brave'). */
+  /** Primary backend mode ('searxng' | 'brave' | 'serper'). */
   searchBackend?: SearchBackend;
-  /** Optional fallback mode ('none' | 'brave'). */
+  /** Optional fallback mode ('none' | 'brave' | 'serper'). */
   searchFallback?: SearchFallback;
   /** Optional Brave Search client when Brave is primary or fallback. */
   braveClient?: FallbackSearchBackend;
+  /** Optional Serper.dev client when Serper is primary or fallback. */
+  serperClient?: FallbackSearchBackend;
 }
 
 /** Highest number of SearXNG pages we will walk to satisfy one CSE request. */
@@ -139,8 +143,8 @@ interface ResultSet {
   corrections: unknown[];
   /** Highest backend page already merged in. */
   pagesFetched: number;
-  /** Separate page counter when Brave served pages for this result set. */
-  bravePagesFetched: number;
+  /** Separate page counter when a BYOK backend (Brave or Serper) served pages for this result set. */
+  byokPagesFetched: number;
   /** Pin follow-up pagination to the winning SearXNG URL while it stays healthy. */
   searxngUrl: string | undefined;
   /** Which backend kind currently backs this result set. */
@@ -266,6 +270,7 @@ export class SearxngClient {
   private readonly searchBackend: SearchBackend;
   private readonly searchFallback: SearchFallback;
   private readonly braveClient: FallbackSearchBackend | undefined;
+  private readonly serperClient: FallbackSearchBackend | undefined;
   private readonly cooldownUntil = new Map<string, number>();
   private readonly cache = new Map<string, ResultSet>();
   /** Per-query serialization of backend walks, keyed like the cache. */
@@ -289,6 +294,7 @@ export class SearxngClient {
     this.searchBackend = opts.searchBackend ?? 'searxng';
     this.searchFallback = opts.searchFallback ?? 'none';
     this.braveClient = opts.braveClient;
+    this.serperClient = opts.serperClient;
   }
 
   /** Return URLs that are currently healthy (not in cooldown), in configured order. */
@@ -465,23 +471,28 @@ export class SearxngClient {
     throw combineFailures(errors, degradedEngines);
   }
 
-  /** Fetch one page from the active backend in `set`, failing over to Brave if configured. */
+  /** Fetch one page from the active backend in `set`, failing over to a configured BYOK backend if needed. */
   private async fetchNextPage(
     set: ResultSet,
     opts: Omit<SearchOptions, 'pageno'>,
-    activeBrave: FallbackSearchBackend | undefined,
-    hasBraveFallback: boolean,
+    byokClients: Partial<Record<'brave' | 'serper', FallbackSearchBackend>>,
+    fallbackKind: 'brave' | 'serper' | undefined,
   ): Promise<{ results: SearxngResult[]; corrections: unknown[]; moreAvailable: boolean }> {
-    const fetchBrave = async (markFailover: boolean): Promise<{ results: SearxngResult[]; corrections: unknown[]; moreAvailable: boolean }> => {
-      if (activeBrave === undefined) {
-        throw backendUnavailable('SEARCH_BACKEND=brave requires BRAVE_API_KEY to be configured.');
+    const fetchByok = async (
+      kind: 'brave' | 'serper',
+      markFailover: boolean,
+    ): Promise<{ results: SearxngResult[]; corrections: unknown[]; moreAvailable: boolean }> => {
+      const client = byokClients[kind];
+      if (client === undefined) {
+        const keyName = kind === 'brave' ? 'BRAVE_API_KEY' : 'SERPER_API_KEY';
+        throw backendUnavailable(`SEARCH_BACKEND=${kind} requires ${keyName} to be configured.`);
       }
-      const bravePage = set.bravePagesFetched + 1;
-      const res = await activeBrave.searchPage({ ...opts, pageno: bravePage });
-      set.backendKind = 'brave';
-      set.backendLabel = 'brave';
+      const nextPage = set.byokPagesFetched + 1;
+      const res = await client.searchPage({ ...opts, pageno: nextPage });
+      set.backendKind = kind;
+      set.backendLabel = kind;
       if (markFailover) set.failedOver = true;
-      set.bravePagesFetched = bravePage;
+      set.byokPagesFetched = nextPage;
       set.pagesFetched += 1;
       return {
         results: res.results,
@@ -490,19 +501,20 @@ export class SearxngClient {
       };
     };
 
-    if (set.backendKind === 'brave') {
-      return fetchBrave(false);
+    if (set.backendKind !== 'searxng') {
+      return fetchByok(set.backendKind, false);
     }
 
+    const hasFallback = fallbackKind !== undefined && byokClients[fallbackKind] !== undefined;
     const page = set.pagesFetched + 1;
-    if (this.candidateUrls(this.nowFn(), hasBraveFallback).length === 0 && hasBraveFallback) {
-      return fetchBrave(true);
+    if (this.candidateUrls(this.nowFn(), hasFallback).length === 0 && hasFallback && fallbackKind !== undefined) {
+      return fetchByok(fallbackKind, true);
     }
 
     try {
       const res = await this.searchSearxngPool(
         { ...opts, pageno: page },
-        hasBraveFallback,
+        hasFallback,
         set.degradedEngines,
         set.searxngUrl,
       );
@@ -517,7 +529,7 @@ export class SearxngClient {
       };
     } catch (searxngErr) {
       const apiErr = searxngErr instanceof ApiError ? searxngErr : backendUnavailable(String(searxngErr));
-      if (!hasBraveFallback) {
+      if (!hasFallback || fallbackKind === undefined) {
         if (set.degradedEngines.length > 0) {
           const headers = { ...apiErr.headers, [DEGRADED_ENGINES_HEADER]: formatDegradedHeader(set.degradedEngines) };
           throw apiErr.code === 429 ? rateLimited(apiErr.detail, headers) : backendUnavailable(apiErr.detail, headers);
@@ -525,9 +537,9 @@ export class SearxngClient {
         throw apiErr;
       }
       try {
-        return await fetchBrave(true);
-      } catch (braveErr) {
-        const bErr = braveErr instanceof ApiError ? braveErr : backendUnavailable(String(braveErr));
+        return await fetchByok(fallbackKind, true);
+      } catch (byokErr) {
+        const bErr = byokErr instanceof ApiError ? byokErr : backendUnavailable(String(byokErr));
         throw combineFailures([apiErr, bErr], set.degradedEngines);
       }
     }
@@ -557,6 +569,7 @@ export class SearxngClient {
       searchBackend?: SearchBackend;
       searchFallback?: SearchFallback;
       braveClient?: FallbackSearchBackend;
+      serperClient?: FallbackSearchBackend;
     },
   ): Promise<{
     results: SearxngResult[];
@@ -576,8 +589,11 @@ export class SearxngClient {
     const needed = start - 1 + num;
     const activeBackend = overrides?.searchBackend ?? this.searchBackend;
     const activeFallback = overrides?.searchFallback ?? this.searchFallback;
-    const activeBrave = overrides?.braveClient ?? this.braveClient;
-    const hasBraveFallback = activeBackend === 'searxng' && activeFallback === 'brave' && activeBrave !== undefined;
+    const byokClients: Partial<Record<'brave' | 'serper', FallbackSearchBackend>> = {
+      brave: overrides?.braveClient ?? this.braveClient,
+      serper: overrides?.serperClient ?? this.serperClient,
+    };
+    const fallbackKind = activeBackend === 'searxng' && activeFallback !== 'none' ? activeFallback : undefined;
     const key = cacheKey(opts, activeBackend);
     let pagesFetchedNow = 0;
 
@@ -600,10 +616,10 @@ export class SearxngClient {
           droppedBy: new Map(),
           corrections: [],
           pagesFetched: 0,
-          bravePagesFetched: 0,
+          byokPagesFetched: 0,
           searxngUrl: undefined,
           backendKind: activeBackend,
-          backendLabel: activeBackend === 'brave' ? 'brave' : `searxng (${stripUrlCredentials(this.baseUrl)})`,
+          backendLabel: activeBackend === 'searxng' ? `searxng (${stripUrlCredentials(this.baseUrl)})` : activeBackend,
           failedOver: false,
           degradedEngines: [],
           exhausted: false,
@@ -615,7 +631,7 @@ export class SearxngClient {
 
       // Resume from wherever the cached set stopped; fetch only what is missing.
       while (!set.exhausted && set.results.length <= needed && set.pagesFetched < this.maxPages) {
-        const next = await this.fetchNextPage(set, opts, activeBrave, hasBraveFallback);
+        const next = await this.fetchNextPage(set, opts, byokClients, fallbackKind);
         pagesFetchedNow++;
         if (set.corrections.length === 0 && next.corrections.length > 0) {
           set.corrections = next.corrections;

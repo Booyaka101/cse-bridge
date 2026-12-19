@@ -18,10 +18,13 @@
  *     Google does and `if 'items' in response` is the idiomatic check.
  */
 
-import type { CseParams } from './params.ts';
+import type { CseParams, ImgSize, ImgType } from './params.ts';
 import type { PageMap } from './pagemap.ts';
 import type { SearxngResult } from './searxng.ts';
 import { MAX_START } from './params.ts';
+
+/** Emitted on image searches when `imgSize` or `imgType=animated` filtered out candidates. */
+export const IMG_FILTERED_HEADER = 'x-cse-bridge-img-filtered';
 
 export interface CseItem {
   kind: 'customsearch#result';
@@ -46,9 +49,9 @@ export interface CseItem {
 }
 
 /**
- * Google's Result.image object. `thumbnailWidth`/`thumbnailHeight` exist in
- * the schema but SearXNG does not report thumbnail dimensions, so we OMIT them
- * rather than synthesize a number — the same posture as `totalResults`.
+ * Google's Result.image object. `thumbnailWidth`/`thumbnailHeight` are
+ * populated only when the active backend genuinely reports them (e.g. Serper)
+ * and omitted otherwise rather than synthesized.
  */
 export interface CseImage {
   contextLink: string;
@@ -175,11 +178,15 @@ export function mapItem(result: SearxngResult): CseItem | null {
  * omitted one.
  */
 export function parseResolution(resolution: unknown): { width: number; height: number } | undefined {
-  if (typeof resolution !== 'string') return undefined;
-  const m = /(\d+)\s*[x×]\s*(\d+)/.exec(resolution);
-  if (!m) return undefined;
-  const width = Number(m[1]);
-  const height = Number(m[2]);
+  if (typeof resolution !== 'string' || resolution.length === 0 || resolution.length > 64) return undefined;
+  const trimmed = resolution.trim();
+  const sep = trimmed.search(/[x×]/i);
+  if (sep <= 0) return undefined;
+  const left = trimmed.slice(0, sep).trim();
+  const right = trimmed.slice(sep + 1).trim();
+  if (!/^\d+$/.test(left) || !/^\d+$/.test(right)) return undefined;
+  const width = Number(left);
+  const height = Number(right);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined;
   return { width, height };
 }
@@ -238,6 +245,12 @@ export function mapImageItem(result: SearxngResult): CseItem | null {
   const image: CseImage = { contextLink };
   if (typeof result.thumbnail_src === 'string' && result.thumbnail_src.trim().length > 0) {
     image.thumbnailLink = result.thumbnail_src.trim();
+  }
+  if (typeof result.thumbnail_height === 'number' && Number.isFinite(result.thumbnail_height) && result.thumbnail_height > 0) {
+    image.thumbnailHeight = Math.round(result.thumbnail_height);
+  }
+  if (typeof result.thumbnail_width === 'number' && Number.isFinite(result.thumbnail_width) && result.thumbnail_width > 0) {
+    image.thumbnailWidth = Math.round(result.thumbnail_width);
   }
   const dims = parseResolution(result.resolution);
   if (dims) {
@@ -397,4 +410,115 @@ export function applySort(results: SearxngResult[], sort: string | undefined): S
   }
   dated.sort((a, b) => (ascending ? a.t - b.t : b.t - a.t));
   return [...dated.map((d) => d.r), ...undatedResults];
+}
+
+/**
+ * Check whether an image's dimensions fall inside Google's `imgSize` band,
+ * keyed on the larger of width and height:
+ *   icon <= 128, small <= 400, medium 401..800, large 801..1600,
+ *   xlarge 1601..2400, xxlarge 2401..4096, huge > 4096.
+ */
+export function matchesImgSize(width: number, height: number, imgSize: ImgSize): boolean {
+  const maxDim = Math.max(width, height);
+  switch (imgSize) {
+    case 'icon':
+      return maxDim <= 128;
+    case 'small':
+      return maxDim <= 400;
+    case 'medium':
+      return maxDim >= 401 && maxDim <= 800;
+    case 'large':
+      return maxDim >= 801 && maxDim <= 1600;
+    case 'xlarge':
+      return maxDim >= 1601 && maxDim <= 2400;
+    case 'xxlarge':
+      return maxDim >= 2401 && maxDim <= 4096;
+    case 'huge':
+      return maxDim > 4096;
+  }
+}
+
+function imagePathname(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).pathname.toLowerCase();
+  } catch {
+    return rawUrl.split(/[?#]/)[0]?.toLowerCase() ?? '';
+  }
+}
+
+/**
+ * True when an image candidate is a GIF or carries an animated WebP indicator.
+ */
+export function isAnimatedImageResult(result: SearxngResult): boolean {
+  const fmt = normalizeImgFormat(result.img_format);
+  if (fmt === 'gif') return true;
+
+  const imgSrc = typeof result.img_src === 'string' ? result.img_src.trim() : '';
+  const path = imagePathname(imgSrc);
+  if (path.endsWith('.gif')) return true;
+
+  const isWebp = fmt === 'webp' || path.endsWith('.webp');
+  if (isWebp) {
+    if (result['animated'] === true) return true;
+    const title = typeof result.title === 'string' ? result.title : '';
+    const content = typeof result.content === 'string' ? result.content : '';
+    if (/\b(?:anim(?:ated)?|gif)\b|animat|giphy|tenor/i.test(`${imgSrc} ${title} ${content}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deterministically post-filter image candidates for `imgType=animated` and `imgSize`.
+ *
+ * When `imgSize` is active:
+ *   - Candidates with parsed dimensions are kept only if they match the band.
+ *   - Candidates lacking reported dimensions are dropped when at least one
+ *     sized candidate survives, and kept as a fallback when no sized candidate
+ *     survives (so backends that never report resolutions are not wiped out).
+ *
+ * Returns `{ results, filtered }` where `filtered` is the number of valid
+ * image candidates removed by the active image filter(s).
+ */
+export function filterImageResults(
+  results: SearxngResult[],
+  opts: { imgSize?: ImgSize | undefined; imgType?: ImgType | undefined },
+): { results: SearxngResult[]; filtered: number } {
+  const filterAnimated = opts.imgType === 'animated';
+  const filterSize = opts.imgSize !== undefined;
+  if (!filterAnimated && !filterSize) {
+    return { results, filtered: 0 };
+  }
+
+  // Only count/filter candidates that mapImageItem would actually emit.
+  const valid = results.filter(
+    (r) =>
+      typeof r.img_src === 'string' &&
+      r.img_src.trim().length > 0 &&
+      typeof r.url === 'string' &&
+      r.url.trim().length > 0,
+  );
+  const initialCount = valid.length;
+  let current = valid;
+
+  if (filterAnimated) {
+    current = current.filter(isAnimatedImageResult);
+  }
+
+  if (opts.imgSize !== undefined) {
+    const matchingSized: SearxngResult[] = [];
+    const unsized: SearxngResult[] = [];
+    for (const r of current) {
+      const dims = parseResolution(r.resolution);
+      if (dims === undefined) {
+        unsized.push(r);
+      } else if (matchesImgSize(dims.width, dims.height, opts.imgSize)) {
+        matchingSized.push(r);
+      }
+    }
+    current = matchingSized.length > 0 ? matchingSized : unsized;
+  }
+
+  return { results: current, filtered: initialCount - current.length };
 }

@@ -2,6 +2,19 @@
 
 All notable changes to cse-bridge. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [1.6.0] - 2026-12-19
+
+### Added
+
+- **Google `?fields=` partial-response support (`src/fields.ts`).** Parses and validates Google's documented partial-response grammar: comma-separated selectors (`kind,items`), slash paths (`searchInformation/totalResults`, `queries/request/searchTerms`), nested parenthesized sub-selectors on objects and arrays (`items(title,link,image(width,height))`, `queries(request(searchTerms))`), and `*` wildcards. Rejects malformed masks (unbalanced parentheses, empty or trailing commas/slashes, illegal tokens) with Google's 400 `INVALID_ARGUMENT` envelope. Projects responses recursively without inventing `null`s, omits nested objects and array items that project empty, skips outbound `pagemap` page fetches whenever `fieldsNeedsPagemap()` is false, and stays outside the backend result-set cache key so different masks share cached results. When `fields` is omitted, SearXNG responses remain byte-identical to 1.5.0.
+- **Optional Serper.dev Google-index BYOK backend (`src/serper.ts`).** Configure `SERPER_API_KEY` (and optional `SERPER_BASE_URL`, defaulting to `https://google.serper.dev`) with `SEARCH_BACKEND=serper` or `SEARCH_FALLBACK=serper`. Calls `POST /search` and `POST /images` with `X-API-KEY`, maps `dateRestrict` to `tbs` (`qdr:d|w|m|y`), `gl`, `hl`, `organic[]`, and `images[]`, and passes real `thumbnailWidth` and `thumbnailHeight` through `mapImageItem` when Serper supplies them. Emits `x-cse-bridge-backend: serper`, pins cached result-set pagination to Serper on failover, exposes Serper status on `/healthz`, redacts API keys and URL credentials on all error paths, and fails fast at startup with `ConfigError` when `SERPER_API_KEY` is missing.
+- **Deterministic `imgSize` and `imgType=animated` post-filtering (`src/map.ts`).** Filters image candidates against Google's size bands (`icon`: <= 128, `small`: <= 400, `medium`: 401..800, `large`: 801..1600, `xlarge`: 1601..2400, `xxlarge`: 2401..4096, `huge`: > 4096 on `max(width, height)`), dropping unsized candidates when sized matches survive and keeping unsized candidates as a fallback when no sized results survive. For `imgType=animated`, appends a `filetype:gif` hint when `fileType` is unset and keeps results with `image/gif`, `.gif` URLs, or animated `.webp` indicators. Emits `x-cse-bridge-img-filtered: <count>` whenever candidates are filtered out.
+
+### Changed
+
+- Extracted shared BYOK HTTP and mapping helpers (`ApiBackendClient`, `fetchBackendJson`, `normalizeCountryCode`, `assertJsonObject`, `buildWebResult`, `redactSecret`) into `src/http.ts`, reused by both `src/brave.ts` and `src/serper.ts`.
+- Generalized `SearxngClient` BYOK primary/fallback handling to support both Brave and Serper cleanly, and updated `bin/cse-bridge.js` `--help`, startup banner, and `docker-compose.yml` to expose `SERPER_API_KEY` and `SERPER_BASE_URL`.
+
 ## [1.5.0] - 2026-12-05
 
 ### Added

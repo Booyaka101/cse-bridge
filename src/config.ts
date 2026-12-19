@@ -7,9 +7,10 @@
 
 import { trimTrailingSlashes } from './http.ts';
 import { DEFAULT_PAGEMAP_MAX, DEFAULT_PAGEMAP_TIMEOUT_MS, DEFAULT_PAGEMAP_TTL_MS } from './pagemap.ts';
+import { SERPER_BASE_URL } from './serper.ts';
 
-export type SearchBackend = 'searxng' | 'brave';
-export type SearchFallback = 'none' | 'brave';
+export type SearchBackend = 'searxng' | 'brave' | 'serper';
+export type SearchFallback = 'none' | 'brave' | 'serper';
 
 export interface Config {
   /** Primary base URL of the SearXNG instance to proxy, no trailing slash. */
@@ -18,7 +19,11 @@ export interface Config {
   searxngUrls: string[];
   /** Optional Brave Search API subscription token (`X-Subscription-Token`). */
   braveApiKey: string | undefined;
-  /** Primary search backend: self-hosted SearXNG (default) or Brave Search API. */
+  /** Optional Serper.dev API key (`X-API-KEY`). */
+  serperApiKey: string | undefined;
+  /** Serper.dev API base URL (default https://google.serper.dev, overridable for testing/proxies). */
+  serperBaseUrl: string;
+  /** Primary search backend: self-hosted SearXNG (default), Brave Search API, or Serper.dev. */
   searchBackend: SearchBackend;
   /** Optional fallback when all SearXNG instances fail or are degraded. */
   searchFallback: SearchFallback;
@@ -62,6 +67,7 @@ export interface Config {
 
 const DEFAULTS = {
   searxngUrl: 'http://localhost:8888',
+  serperBaseUrl: SERPER_BASE_URL,
   searchBackend: 'searxng' as SearchBackend,
   searchFallback: 'none' as SearchFallback,
   port: 8080,
@@ -175,14 +181,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const rawBraveKey = env['BRAVE_API_KEY']?.trim();
   const braveApiKey = rawBraveKey !== undefined && rawBraveKey.length > 0 ? rawBraveKey : undefined;
-  const searchBackend = parseEnum(env['SEARCH_BACKEND'], 'SEARCH_BACKEND', ['searxng', 'brave'] as const, DEFAULTS.searchBackend);
-  const searchFallback = parseEnum(env['SEARCH_FALLBACK'], 'SEARCH_FALLBACK', ['none', 'brave'] as const, DEFAULTS.searchFallback);
+  const rawSerperKey = env['SERPER_API_KEY']?.trim();
+  const serperApiKey = rawSerperKey !== undefined && rawSerperKey.length > 0 ? rawSerperKey : undefined;
+  const serperBaseUrl = parseUrl(env['SERPER_BASE_URL'], 'SERPER_BASE_URL', DEFAULTS.serperBaseUrl);
+  const searchBackend = parseEnum(
+    env['SEARCH_BACKEND'],
+    'SEARCH_BACKEND',
+    ['searxng', 'brave', 'serper'] as const,
+    DEFAULTS.searchBackend,
+  );
+  const searchFallback = parseEnum(
+    env['SEARCH_FALLBACK'],
+    'SEARCH_FALLBACK',
+    ['none', 'brave', 'serper'] as const,
+    DEFAULTS.searchFallback,
+  );
 
   if (searchBackend === 'brave' && braveApiKey === undefined) {
     throw new ConfigError('SEARCH_BACKEND=brave requires BRAVE_API_KEY to be set.');
   }
   if (searchFallback === 'brave' && braveApiKey === undefined) {
     throw new ConfigError('SEARCH_FALLBACK=brave requires BRAVE_API_KEY to be set.');
+  }
+  if (searchBackend === 'serper' && serperApiKey === undefined) {
+    throw new ConfigError('SEARCH_BACKEND=serper requires SERPER_API_KEY to be set.');
+  }
+  if (searchFallback === 'serper' && serperApiKey === undefined) {
+    throw new ConfigError('SEARCH_FALLBACK=serper requires SERPER_API_KEY to be set.');
   }
 
   // The enrichment budget defaults to a multiple of the per-URL timeout, so it
@@ -197,6 +222,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     searxngUrl,
     searxngUrls,
     braveApiKey,
+    serperApiKey,
+    serperBaseUrl,
     searchBackend,
     searchFallback,
     port: parsePort(env['PORT'], 'PORT', DEFAULTS.port),
