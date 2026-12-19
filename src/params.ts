@@ -12,6 +12,7 @@
  */
 
 import { invalidArgument } from './errors.ts';
+import { parseFields } from './fields.ts';
 import { operatorPattern, parseSitePattern } from './profiles.ts';
 
 export const MAX_NUM = 10;
@@ -20,10 +21,10 @@ export const MAX_START = 91;
 export type SafeLevel = 'off' | 'active' | 'high' | 'medium';
 
 /**
- * Google's image-filter enums, verbatim from the cse.list reference. The four
- * filters are VALIDATED (Google rejects out-of-enum values, so we must too)
- * but then inert: SearXNG has no size/type/color parameters to map them onto,
- * exactly like `sort` expressions beyond `date` today.
+ * Google's image-filter enums, verbatim from the cse.list reference. All four
+ * filters are validated against Google's exact enums. `imgSize` and
+ * `imgType=animated` are post-filtered deterministically against parsed
+ * dimensions and formats; the remaining values are accepted for compatibility.
  */
 export const IMG_SIZE_VALUES = ['huge', 'icon', 'large', 'medium', 'small', 'xlarge', 'xxlarge'] as const;
 export const IMG_TYPE_VALUES = ['clipart', 'face', 'lineart', 'stock', 'photo', 'animated'] as const;
@@ -62,6 +63,7 @@ export interface CseParams {
   imgType: ImgType | undefined;
   imgColorType: ImgColorType | undefined;
   imgDominantColor: ImgDominantColor | undefined;
+  fields?: string | undefined;
 }
 
 const SAFE_VALUES: readonly SafeLevel[] = ['off', 'active', 'high', 'medium'];
@@ -202,6 +204,11 @@ export function parseParams(searchParams: URLSearchParams): CseParams {
   const imgColorType = enumParam(searchParams, 'imgColorType', IMG_COLOR_TYPE_VALUES);
   const imgDominantColor = enumParam(searchParams, 'imgDominantColor', IMG_DOMINANT_COLOR_VALUES);
 
+  const fields = single(searchParams, 'fields');
+  if (fields !== undefined) {
+    parseFields(fields);
+  }
+
   return {
     key: single(searchParams, 'key'),
     cx,
@@ -226,6 +233,7 @@ export function parseParams(searchParams: URLSearchParams): CseParams {
     imgType,
     imgColorType,
     imgDominantColor,
+    fields,
   };
 }
 
@@ -324,7 +332,11 @@ export function buildQueryString(params: CseParams, profileSites: string | reado
 
   parts.push(...siteScope(params, sites).operators);
 
-  if (params.fileType) parts.push(`filetype:${params.fileType}`);
+  if (params.fileType) {
+    parts.push(`filetype:${params.fileType}`);
+  } else if (params.searchType === 'image' && params.imgType === 'animated' && !/\bfiletype:gif\b/i.test(params.q)) {
+    parts.push('filetype:gif');
+  }
   if (params.exactTerms) parts.push(`"${params.exactTerms.replace(/"/g, '')}"`);
   if (params.excludeTerms) {
     for (const term of params.excludeTerms.split(/\s+/).filter(Boolean)) {

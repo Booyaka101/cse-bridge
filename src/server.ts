@@ -7,14 +7,17 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { ApiError, invalidApiKey, missingApiKey, notFound } from './errors.ts';
+import { fieldsNeedsPagemap, parseFields, projectFields } from './fields.ts';
 import { buildQueryString, dateRestrictToTimeRange, languageFor, parseParams, safeToSearxng, siteScope } from './params.ts';
-import { applySort, mapResponse, type CseSearchResponse } from './map.ts';
+import { applySort, filterImageResults, IMG_FILTERED_HEADER, mapResponse, type CseSearchResponse } from './map.ts';
 import { BraveClient } from './brave.ts';
+import { SerperClient } from './serper.ts';
 import {
   BACKEND_HEADER,
   DEGRADED_ENGINES_HEADER,
   SearxngClient,
   formatDegradedHeader,
+  type FallbackSearchBackend,
 } from './searxng.ts';
 import { PagemapClient } from './pagemap.ts';
 import { builtinProfiles, loadProfiles, type ProfileSet } from './profiles.ts';
@@ -33,13 +36,14 @@ export const OFF_LIST_HEADER = 'x-cse-bridge-off-list';
  * several engines returned counts for each of them, so the numbers can add up to more.
  */
 export const OFF_LIST_ENGINES_HEADER = 'x-cse-bridge-off-list-engines';
-export { BACKEND_HEADER, DEGRADED_ENGINES_HEADER };
+export { BACKEND_HEADER, DEGRADED_ENGINES_HEADER, IMG_FILTERED_HEADER };
 
 export interface BridgeOptions {
   config: Config;
   profiles?: ProfileSet;
   client?: SearxngClient;
   brave?: BraveClient;
+  serper?: SerperClient;
   pagemap?: PagemapClient;
   /** Set false to silence request logging (tests). */
   log?: boolean;
@@ -94,10 +98,18 @@ function checkKey(config: Config, key: string | undefined): void {
  */
 export async function handleSearch(
   searchParams: URLSearchParams,
-  deps: { config: Config; profiles: ProfileSet; client: SearxngClient; brave?: BraveClient; pagemap?: PagemapClient },
+  deps: {
+    config: Config;
+    profiles: ProfileSet;
+    client: SearxngClient;
+    brave?: BraveClient;
+    serper?: SerperClient;
+    pagemap?: PagemapClient;
+  },
   headers: Record<string, string> = {},
-): Promise<CseSearchResponse> {
+): Promise<Partial<CseSearchResponse>> {
   const params = parseParams(searchParams);
+  const fieldMask = params.fields !== undefined ? parseFields(params.fields) : undefined;
   checkKey(deps.config, params.key);
 
   const profile = deps.profiles.get(params.cx);
@@ -135,6 +147,7 @@ export async function handleSearch(
       searchBackend: deps.config.searchBackend,
       searchFallback: deps.config.searchFallback,
       ...(deps.brave ? { braveClient: deps.brave } : {}),
+      ...(deps.serper ? { serperClient: deps.serper } : {}),
     },
   );
   const searchTime = Number(process.hrtime.bigint() - startedAt) / 1e9;
@@ -142,16 +155,27 @@ export async function handleSearch(
     headers[OFF_LIST_HEADER] = String(dropped);
     if (droppedBy.length > 0) headers[OFF_LIST_ENGINES_HEADER] = droppedBy.map(([e, n]) => `${e}=${n}`).join(', ');
   }
-  if (failedOver || degradedEngines.length > 0 || backend === 'brave') {
+  if (failedOver || degradedEngines.length > 0 || backend === 'brave' || backend === 'serper') {
     headers[BACKEND_HEADER] = backend;
   }
   if (degradedEngines.length > 0) {
     headers[DEGRADED_ENGINES_HEADER] = formatDegradedHeader(degradedEngines);
   }
 
+  // Deterministic image post-filtering runs before sorting/slicing so page
+  // counts, nextPage, and totalResults reflect only surviving candidates.
+  let candidates = results;
+  if (params.searchType === 'image' && (params.imgSize !== undefined || params.imgType === 'animated')) {
+    const filtered = filterImageResults(results, { imgSize: params.imgSize, imgType: params.imgType });
+    candidates = filtered.results;
+    if (filtered.filtered > 0) {
+      headers[IMG_FILTERED_HEADER] = String(filtered.filtered);
+    }
+  }
+
   // Sort before slicing: `sort=date` must reorder the whole result set, not
   // just whichever ten results happen to land on this page.
-  const ordered = applySort(results, params.sort);
+  const ordered = applySort(candidates, params.sort);
   const window = ordered.slice(params.start - 1, params.start - 1 + params.num);
   const hasMore = ordered.length > params.start - 1 + window.length;
 
@@ -159,13 +183,15 @@ export async function handleSearch(
 
   // Pagemap reconstruction runs on the mapped items, after the response is
   // otherwise complete: the profile wins over the environment, and a failure
-  // in here can only ever mean "no pagemap", never a failed search.
+  // in here can only ever mean "no pagemap", never a failed search. When
+  // `?fields=` explicitly excludes pagemap, skip outbound page fetches.
   const pagemapOn = profile.pagemap ?? deps.config.pagemap;
-  if (pagemapOn && deps.pagemap !== undefined && response.items !== undefined) {
+  const pagemapNeeded = fieldMask === undefined || fieldsNeedsPagemap(fieldMask);
+  if (pagemapOn && pagemapNeeded && deps.pagemap !== undefined && response.items !== undefined) {
     await deps.pagemap.enrich(response.items);
   }
 
-  return response;
+  return fieldMask !== undefined ? projectFields(response, fieldMask) : response;
 }
 
 export function createBridge(opts: BridgeOptions): Bridge {
@@ -175,6 +201,11 @@ export function createBridge(opts: BridgeOptions): Bridge {
     opts.brave ??
     (config.braveApiKey !== undefined && (config.searchBackend === 'brave' || config.searchFallback === 'brave')
       ? new BraveClient({ apiKey: config.braveApiKey, timeoutMs: config.timeoutMs })
+      : undefined);
+  const serper =
+    opts.serper ??
+    (config.serperApiKey !== undefined && (config.searchBackend === 'serper' || config.searchFallback === 'serper')
+      ? new SerperClient({ apiKey: config.serperApiKey, baseUrl: config.serperBaseUrl, timeoutMs: config.timeoutMs })
       : undefined);
   const client =
     opts.client ??
@@ -186,6 +217,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
       searchBackend: config.searchBackend,
       searchFallback: config.searchFallback,
       braveClient: brave,
+      serperClient: serper,
     });
   const pagemap =
     opts.pagemap ??
@@ -229,8 +261,13 @@ export function createBridge(opts: BridgeOptions): Bridge {
         return;
       }
       const deep = url.searchParams.get('deep') === '1';
-      const health = await probeBackend(config, client, brave, deep);
-      const ok = config.searchBackend === 'brave' ? health.brave === 'ok' : health.searxng === 'ok';
+      const health = await probeBackend(config, client, brave, serper, deep);
+      const ok =
+        config.searchBackend === 'brave'
+          ? health.brave === 'ok'
+          : config.searchBackend === 'serper'
+            ? health.serper === 'ok'
+            : health.searxng === 'ok';
       const status = ok ? 200 : 503;
       sendJson(res, status, {
         status: ok ? 'ok' : 'degraded',
@@ -247,6 +284,9 @@ export function createBridge(opts: BridgeOptions): Bridge {
         },
         ...(brave !== undefined
           ? { brave: { configured: true, ...(health.brave ? { status: health.brave } : {}) } }
+          : {}),
+        ...(serper !== undefined
+          ? { serper: { configured: true, ...(health.serper ? { status: health.serper } : {}) } }
           : {}),
         profiles: profiles.names(),
         profilesSource: profiles.source,
@@ -272,7 +312,7 @@ export function createBridge(opts: BridgeOptions): Bridge {
 
     try {
       const headers: Record<string, string> = {};
-      const body = await handleSearch(url.searchParams, { config, profiles, client, brave, pagemap }, headers);
+      const body = await handleSearch(url.searchParams, { config, profiles, client, brave, serper, pagemap }, headers);
       sendJson(res, 200, body, headers);
       finish(200);
     } catch (err) {
@@ -306,33 +346,50 @@ export function createBridge(opts: BridgeOptions): Bridge {
   };
 }
 
+async function probeByokBackend(
+  name: string,
+  client: FallbackSearchBackend | undefined,
+  deep: boolean,
+): Promise<{ status: 'ok' | 'unreachable'; detail: string }> {
+  if (client === undefined) {
+    return { status: 'unreachable', detail: `${name} key is not configured.` };
+  }
+  if (!deep) {
+    return {
+      status: 'ok',
+      detail: `Primary backend is ${name}. Use /healthz?deep=1 to probe it.`,
+    };
+  }
+  try {
+    await client.searchPage({ query: 'cse-bridge healthcheck', pageno: 1, safesearch: 0 });
+    return { status: 'ok', detail: `${name} reachable.` };
+  } catch (err) {
+    return {
+      status: 'unreachable',
+      detail: err instanceof ApiError ? err.detail : String(err),
+    };
+  }
+}
+
 async function probeBackend(
   config: Config,
   client: SearxngClient,
   brave: BraveClient | undefined,
+  serper: SerperClient | undefined,
   deep: boolean,
-): Promise<{ searxng: 'ok' | 'unreachable' | 'standby'; brave?: 'ok' | 'unreachable'; detail: string }> {
+): Promise<{
+  searxng: 'ok' | 'unreachable' | 'standby';
+  brave?: 'ok' | 'unreachable';
+  serper?: 'ok' | 'unreachable';
+  detail: string;
+}> {
   if (config.searchBackend === 'brave') {
-    if (brave === undefined) {
-      return { searxng: 'standby', brave: 'unreachable', detail: 'Brave Search API key is not configured.' };
-    }
-    if (!deep) {
-      return {
-        searxng: 'standby',
-        brave: 'ok',
-        detail: 'Primary backend is Brave Search API. Use /healthz?deep=1 to probe it.',
-      };
-    }
-    try {
-      await brave.searchPage({ query: 'cse-bridge healthcheck', pageno: 1, safesearch: 0 });
-      return { searxng: 'standby', brave: 'ok', detail: 'Brave Search API reachable.' };
-    } catch (err) {
-      return {
-        searxng: 'standby',
-        brave: 'unreachable',
-        detail: err instanceof ApiError ? err.detail : String(err),
-      };
-    }
+    const probed = await probeByokBackend('Brave Search API', brave, deep);
+    return { searxng: 'standby', brave: probed.status, detail: probed.detail };
+  }
+  if (config.searchBackend === 'serper') {
+    const probed = await probeByokBackend('Serper API', serper, deep);
+    return { searxng: 'standby', serper: probed.status, detail: probed.detail };
   }
 
   try {
@@ -355,5 +412,5 @@ export function bridgeFromEnv(env: NodeJS.ProcessEnv = process.env): Bridge {
   return createBridge({ config });
 }
 
-export { loadConfig, builtinProfiles, SearxngClient, BraveClient, PagemapClient };
+export { loadConfig, builtinProfiles, SearxngClient, BraveClient, SerperClient, PagemapClient };
 export type { Config, ProfileSet };

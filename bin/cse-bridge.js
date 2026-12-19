@@ -44,9 +44,14 @@ ENVIRONMENT
                           Takes precedence over SEARXNG_URL when set.
   BRAVE_API_KEY           Optional Brave Search API key (X-Subscription-Token)
                           for SEARCH_BACKEND=brave or SEARCH_FALLBACK=brave.
-  SEARCH_BACKEND          Primary backend: 'searxng' (default) or 'brave'.
+  SERPER_API_KEY          Optional Serper.dev API key (X-API-KEY) for
+                          SEARCH_BACKEND=serper or SEARCH_FALLBACK=serper.
+  SERPER_BASE_URL         Optional Serper.dev base URL
+                          (default https://google.serper.dev).
+  SEARCH_BACKEND          Primary backend: 'searxng' (default), 'brave',
+                          or 'serper'.
   SEARCH_FALLBACK         Fallback when SearXNG fails or is degraded:
-                          'none' (default) or 'brave'.
+                          'none' (default), 'brave', or 'serper'.
   PORT                    Listen port (default 8080)
   HOST                    Bind address (default 0.0.0.0)
   CSE_BRIDGE_KEYS         Comma-separated list of accepted 'key' values.
@@ -161,8 +166,10 @@ async function main() {
   const backendLine =
     bridge.config.searchBackend === 'brave'
       ? 'brave (https://api.search.brave.com)'
-      : bridge.config.searxngUrls.join(', ') +
-        (bridge.config.searchFallback === 'brave' ? ' (fallback: brave)' : '');
+      : bridge.config.searchBackend === 'serper'
+        ? `serper (${bridge.config.serperBaseUrl})`
+        : bridge.config.searxngUrls.join(', ') +
+          (bridge.config.searchFallback !== 'none' ? ` (fallback: ${bridge.config.searchFallback})` : '');
   process.stdout.write(
     `cse-bridge ${pkg.version}\n` +
       `  listening   http://${shown}:${address.port}\n` +

@@ -7,9 +7,19 @@
  * identically.
  */
 
-import { backendUnavailable, rateLimited } from './errors.ts';
-import { fetchBackendText, stripUrlCredentials, trimTrailingSlashes } from './http.ts';
-import { decodeEntities } from './markup.ts';
+import { backendUnavailable } from './errors.ts';
+import {
+  ApiBackendClient,
+  assertJsonObject,
+  buildWebResult,
+  cleanText,
+  formatResolution,
+  isImageSearch,
+  nonEmptyString,
+  normalizeCountryCode,
+  trimTrailingSlashes,
+  type ApiBackendClientOptions,
+} from './http.ts';
 import type { SafeLevel } from './params.ts';
 import type { SearchOptions, SearxngResult } from './searxng.ts';
 
@@ -50,12 +60,7 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 export type BraveFreshness = 'pd' | 'pw' | 'pm' | 'py';
 export type BraveSafeSearch = 'off' | 'moderate' | 'strict';
 
-export interface BraveClientOptions {
-  apiKey: string;
-  timeoutMs: number;
-  baseUrl?: string;
-  fetchImpl?: typeof fetch;
-}
+export type BraveClientOptions = ApiBackendClientOptions;
 
 export interface BravePageResult {
   results: SearxngResult[];
@@ -95,10 +100,9 @@ export function timeRangeToFreshness(
 
 /** Normalize a Google `gl` / country code onto Brave's supported `country` enum. */
 export function countryToBrave(country: string | undefined): string | undefined {
-  if (!country) return undefined;
-  const upper = country.trim().toUpperCase();
-  const normalized = upper === 'UK' ? 'GB' : upper;
-  return BRAVE_COUNTRIES.has(normalized) ? normalized : undefined;
+  if (country?.trim().toUpperCase() === 'ALL') return 'ALL';
+  const normalized = normalizeCountryCode(country);
+  return normalized !== undefined && BRAVE_COUNTRIES.has(normalized) ? normalized : undefined;
 }
 
 /** Normalize a CSE `lr`/`hl`/profile language onto Brave's supported `search_lang` enum. */
@@ -111,10 +115,6 @@ export function languageToBrave(language: string | undefined): string | undefine
   const base = aliased.split('-')[0] ?? '';
   const baseAliased = LANGUAGE_ALIASES[base] ?? base;
   return BRAVE_LANGUAGES.has(baseAliased) ? baseAliased : undefined;
-}
-
-function isImageSearch(opts: Pick<SearchOptions, 'searchType' | 'categories'>): boolean {
-  return opts.searchType === 'image' || (opts.categories?.includes('images') ?? false);
 }
 
 /**
@@ -175,23 +175,9 @@ function extractCorrections(queryObj: unknown): string[] {
   return [];
 }
 
-function nonEmptyString(v: unknown): string | undefined {
-  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
-}
-
-function cleanText(v: unknown): string | undefined {
-  const raw = nonEmptyString(v);
-  if (raw === undefined) return undefined;
-  const decoded = decodeEntities(raw).trim();
-  return decoded.length > 0 ? decoded : undefined;
-}
-
 /** Map a Brave `/res/v1/web/search` JSON payload into `SearxngResult[]`. */
 export function mapBraveWebResults(payload: unknown): BravePageResult {
-  if (payload === null || typeof payload !== 'object') {
-    throw backendUnavailable('Brave Search API returned an invalid JSON payload.');
-  }
-  const obj = payload as Record<string, unknown>;
+  const obj = assertJsonObject(payload, 'Brave Search API');
   if (obj['type'] === 'ErrorResponse') {
     throw backendUnavailable('Brave Search API returned an error payload.');
   }
@@ -208,27 +194,21 @@ export function mapBraveWebResults(payload: unknown): BravePageResult {
     throw backendUnavailable("Brave Search API returned JSON without a 'web.results' array.");
   }
 
-  const rawResults = (web as { results: unknown[] }).results;
   const results: SearxngResult[] = [];
-  for (const entry of rawResults) {
+  for (const entry of (web as { results: unknown[] }).results) {
     if (entry === null || typeof entry !== 'object') continue;
     const r = entry as Record<string, unknown>;
     const url = nonEmptyString(r['url']);
     if (url === undefined) continue;
-
-    const title = cleanText(r['title']);
     const extra = Array.isArray(r['extra_snippets']) ? cleanText(r['extra_snippets'][0]) : undefined;
-    const content = cleanText(r['description']) ?? extra;
-    const publishedDate = nonEmptyString(r['page_age']);
-
-    results.push({
-      url,
-      ...(title !== undefined ? { title } : {}),
-      ...(content !== undefined ? { content } : {}),
-      ...(publishedDate !== undefined ? { publishedDate } : {}),
-      engine: 'brave',
-      engines: ['brave'],
-    });
+    results.push(
+      buildWebResult('brave', {
+        url,
+        title: cleanText(r['title']),
+        content: cleanText(r['description']) ?? extra,
+        publishedDate: nonEmptyString(r['page_age']),
+      }),
+    );
   }
 
   return {
@@ -240,10 +220,7 @@ export function mapBraveWebResults(payload: unknown): BravePageResult {
 
 /** Map a Brave `/res/v1/images/search` JSON payload into `SearxngResult[]`. */
 export function mapBraveImageResults(payload: unknown): BravePageResult {
-  if (payload === null || typeof payload !== 'object') {
-    throw backendUnavailable('Brave Search API returned an invalid JSON payload.');
-  }
-  const obj = payload as Record<string, unknown>;
+  const obj = assertJsonObject(payload, 'Brave Search API');
   if (obj['type'] === 'ErrorResponse') {
     throw backendUnavailable('Brave Search API returned an error payload.');
   }
@@ -270,12 +247,7 @@ export function mapBraveImageResults(payload: unknown): BravePageResult {
 
     const imgSrc = nonEmptyString(props?.['url']);
     const thumbnailSrc = nonEmptyString(thumb?.['src']);
-    const width = props?.['width'];
-    const height = props?.['height'];
-    const resolution =
-      typeof width === 'number' && typeof height === 'number' && Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
-        ? `${Math.round(width)} x ${Math.round(height)}`
-        : undefined;
+    const resolution = formatResolution(props?.['width'], props?.['height']);
     const publishedDate = nonEmptyString(r['page_fetched']);
 
     results.push({
@@ -309,17 +281,9 @@ function formatBraveError(status: number, body: string): string {
   return `Brave Search API returned HTTP ${status}.`;
 }
 
-export class BraveClient {
-  readonly baseUrl: string;
-  private readonly apiKey: string;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
-
+export class BraveClient extends ApiBackendClient {
   constructor(opts: BraveClientOptions) {
-    this.apiKey = opts.apiKey;
-    this.timeoutMs = opts.timeoutMs;
-    this.baseUrl = trimTrailingSlashes(opts.baseUrl ?? BRAVE_BASE_URL);
-    this.fetchImpl = opts.fetchImpl ?? fetch;
+    super(opts, BRAVE_BASE_URL, 'Brave Search API');
   }
 
   /** Fetch one page of web or image results from Brave Search REST API v1. */
@@ -329,31 +293,11 @@ export class BraveClient {
       return { results: [], corrections: [], moreAvailable: false };
     }
 
-    const displayBase = stripUrlCredentials(this.baseUrl);
-    const res = await fetchBackendText({
-      fetchImpl: this.fetchImpl,
+    const parsed = await this.fetchJson({
       url,
-      headers: {
-        Accept: 'application/json',
-        'X-Subscription-Token': this.apiKey,
-      },
-      timeoutMs: this.timeoutMs,
-      label: `Brave Search API at ${displayBase}`,
+      headers: { Accept: 'application/json', 'X-Subscription-Token': this.apiKey },
+      formatError: formatBraveError,
     });
-
-    if (res.status === 429) {
-      throw rateLimited(formatBraveError(res.status, res.body));
-    }
-    if (!res.ok) {
-      throw backendUnavailable(formatBraveError(res.status, res.body));
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(res.body);
-    } catch {
-      throw backendUnavailable(`Brave Search API at ${displayBase} returned a body that is not JSON.`);
-    }
 
     return isImageSearch(opts) ? mapBraveImageResults(parsed) : mapBraveWebResults(parsed);
   }
