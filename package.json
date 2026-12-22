@@ -15,8 +15,8 @@
     "pagemap",
     "structured-data"
   ],
-  "license": "MIT",
-  "author": "cse-bridge contributors",
+  "license": "AGPL-3.0-or-later",
+  "author": "Christo Bosch <cbosch101@gmail.com>",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Booyaka101/cse-bridge.git"

@@ -2,7 +2,7 @@
   "title": "cse-bridge",
   "repo_slug": "cse-bridge",
   "category": "SEARCH API / DROP-IN",
-  "meta_right": "v1.6.0 · NODE 22 · MIT",
+  "meta_right": "v1.6.0 · NODE 22 · AGPL-3.0",
   "tagline": "Drop-in Google Custom Search JSON API backed by your SearXNG. Change one base URL and keep your client code.",
   "schematic": "web",
   "status": "ok",
