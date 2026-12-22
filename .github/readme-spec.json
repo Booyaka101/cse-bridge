@@ -1,0 +1,68 @@
+{
+  "title": "cse-bridge",
+  "repo_slug": "cse-bridge",
+  "category": "SEARCH API / DROP-IN",
+  "meta_right": "v1.6.0 · NODE 22 · MIT",
+  "tagline": "Drop-in Google Custom Search JSON API backed by your SearXNG. Change one base URL and keep your client code.",
+  "schematic": "web",
+  "status": "ok",
+  "metrics": [
+    ["SHUTDOWN", "2027-01-01"],
+    ["RUNTIME DEPS", "0 (Node >=22)"],
+    ["TEST SUITE", "438 / 438 passing"],
+    ["CLIENTS", "9+ SDKs + curl"]
+  ],
+  "buttons": [
+    {"label": "QUICKSTART", "primary": true},
+    {"label": "MIGRATION GUIDE"},
+    {"label": "RELEASE v1.6.0"}
+  ],
+  "pipeline": [
+    {
+      "title": "Client SDK",
+      "lines": ["customsearch/v1", "Unchanged code + cx"]
+    },
+    {
+      "title": "cse-bridge",
+      "accent": true,
+      "lines": ["Validate + profile map", "Stable result cache"]
+    },
+    {
+      "title": "Backend Pool",
+      "lines": ["SearXNG JSON failover", "Brave / Serper fallback"]
+    },
+    {
+      "title": "Site Filter",
+      "lines": ["cx sites + exclude", "Optional pagemap fetch"]
+    },
+    {
+      "title": "JSON Envelope",
+      "lines": ["Google wire format", "Honest totalResults"]
+    }
+  ],
+  "telemetry_chart": {
+    "subtitle": "README.MD / V1.6.0 MEASURED",
+    "rows": [
+      {"label": "Unit + contract tests", "pct": 1.0, "value": "438 / 438 pass", "tone": "forest"},
+      {"label": "Cached paging (3x10)", "pct": 1.0, "value": "30 / 30 unique", "tone": "forest"},
+      {"label": "Uncached SearXNG paging", "pct": 0.93, "value": "28 / 30 unique", "tone": "accent"},
+      {"label": "Runtime dependencies", "pct": 0.05, "value": "0 packages", "tone": "neutral"}
+    ]
+  },
+  "demo": {
+    "title": "cse-bridge · bash",
+    "lines": [
+      {"kind": "cmd", "text": "SEARXNG_URL=http://localhost:8888 cse-bridge"},
+      {"kind": "ok", "text": "cse-bridge 1.6.0  listening http://localhost:8080"},
+      {"kind": "dim", "text": "  profiles: default, docs, news, code  |  auth: disabled  |  pagemap: off"},
+      {"kind": "cmd", "text": "npx cse-bridge@latest scan ."},
+      {"kind": "accent", "text": "needs-change  python-client  app.py:12"},
+      {"kind": "out", "text": "  client_options=ClientOptions(api_endpoint=\"http://localhost:8080\")"},
+      {"kind": "dim", "text": "3 call sites: 2 need a change, 1 already repointed, 0 out of scope"}
+    ]
+  },
+  "telemetry": {
+    "github_release": true,
+    "npm": "cse-bridge"
+  }
+}

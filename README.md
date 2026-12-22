@@ -1,13 +1,53 @@
-# cse-bridge
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg" />
+  <img alt="cse-bridge: Drop-in Google Custom Search JSON API backed by your SearXNG. Change one base URL and keep your client code." src=".github/assets/banner-light.svg" width="100%" />
+</picture>
+
+<p align="center">
+  <a href="#quickstart"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg" />
+    <img alt="Quickstart" src=".github/assets/btn-1-light.svg" height="34" />
+  </picture></a>&nbsp;
+  <a href="docs/migrating-from-google-cse.md"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg" />
+    <img alt="Migration Guide" src=".github/assets/btn-2-light.svg" height="34" />
+  </picture></a>&nbsp;
+  <a href="https://github.com/Booyaka101/cse-bridge/releases/tag/v1.6.0"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg" />
+    <img alt="Release v1.6.0" src=".github/assets/btn-3-light.svg" height="34" />
+  </picture></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Booyaka101/cse-bridge/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/Booyaka101/cse-bridge?style=flat-square&label=release&labelColor=181816&color=c24d2c" /></a>
+  <a href="https://www.npmjs.com/package/cse-bridge"><img alt="npm version" src="https://img.shields.io/npm/v/cse-bridge?style=flat-square&label=npm&labelColor=181816&color=c24d2c" /></a>
+  <a href="https://github.com/Booyaka101/cse-bridge/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/cse-bridge/ci.yml?branch=main&style=flat-square&label=ci&labelColor=181816&color=1f6f4a" /></a>
+  <a href="https://github.com/Booyaka101/cse-bridge/actions/workflows/guards.yml"><img alt="Guards status" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/cse-bridge/guards.yml?branch=main&style=flat-square&label=guards&labelColor=181816&color=1f6f4a" /></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/Booyaka101/cse-bridge?style=flat-square&label=license&labelColor=181816&color=5c5a54" /></a>
+</p>
+
+<p align="center">
+  <a href="#quickstart">Quickstart</a> &nbsp;&middot;&nbsp;
+  <a href="#find-your-call-sites">Scan Call Sites</a> &nbsp;&middot;&nbsp;
+  <a href="#architecture">Pipeline</a> &nbsp;&middot;&nbsp;
+  <a href="#telemetry">Telemetry</a> &nbsp;&middot;&nbsp;
+  <a href="#does-my-client-actually-work-unchanged">Clients</a> &nbsp;&middot;&nbsp;
+  <a href="#reference">Reference</a> &nbsp;&middot;&nbsp;
+  <a href="#limitations">Limitations</a>
+</p>
 
 **Google is shutting off the Custom Search JSON API on 2027-01-01. This keeps your code running by changing one base URL.**
 
 > "The Custom Search JSON API is closed to new customers. Existing Custom Search JSON API customers have until January 1, 2027 to transition to an alternative solution."
-> — [Google, Custom Search JSON API overview](https://developers.google.com/custom-search/v1/overview)
+> [Google, Custom Search JSON API overview](https://developers.google.com/custom-search/v1/overview)
 
-Google's suggested replacement is Vertex AI Search — a different API, a different response shape, and a paid product. Every line you wrote against `customsearch/v1` has to be rewritten.
+Google's suggested replacement is Vertex AI Search, a different API, a different response shape, and a paid product. Every line you wrote against `customsearch/v1` has to be rewritten.
 
-`cse-bridge` is the other option: a small self-hosted HTTP service that speaks Google's `customsearch/v1` **wire format** on top of your own [SearXNG](https://github.com/searxng/searxng) instance. Your client library, your parsing code, your pagination loop and your `cx` values all stay exactly as they are.
+`cse-bridge` is the other option: a small self-hosted HTTP service that speaks Google's `customsearch/v1` **wire format** on top of your own [SearXNG](https://github.com/searxng/searxng) instance. Your client library, your parsing code, your pagination loop, and your `cx` values all stay exactly as they are.
 
 ```diff
 - customsearch({version: 'v1'})
@@ -16,7 +56,17 @@ Google's suggested replacement is Vertex AI Search — a different API, a differ
 
 No API keys. No per-query fees. No account. It is your machine talking to your SearXNG.
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/demo-light.svg" />
+  <img alt="cse-bridge terminal replay showing startup and call-site scan output" src=".github/assets/demo-light.svg" width="100%" />
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
 
 ## Quickstart
 
@@ -26,13 +76,14 @@ cd cse-bridge
 docker compose up -d
 ```
 
-That is the whole install. Now make the call you were already making:
-
-(A prebuilt image is also on GHCR — `ghcr.io/booyaka101/cse-bridge` — which the compose file uses automatically once pulled; `docker compose up -d` builds locally either way.)
+That is the whole install. (A prebuilt image is also on GHCR, `ghcr.io/booyaka101/cse-bridge`, which the compose file uses automatically once pulled; `docker compose up -d` builds locally either way.) Now make the call you were already making:
 
 ```bash
 curl 'http://localhost:8080/customsearch/v1?key=k&cx=default&q=rust%20async%20runtime&num=3'
 ```
+
+<details>
+<summary><strong>Example unedited JSON response from the compose stack</strong></summary>
 
 ```json
 {
@@ -81,9 +132,59 @@ curl 'http://localhost:8080/customsearch/v1?key=k&cx=default&q=rust%20async%20ru
 
 That is a real, unedited response from the stack above. Real results, from real engines, in Google's shape.
 
+</details>
+
 > **Port 8080 already taken?** Put `CSE_BRIDGE_HOST_PORT=8081` in a `.env` next to `docker-compose.yml`.
 
----
+### Install without Docker
+
+Requires Node 22 or newer and a SearXNG instance with JSON output enabled. The package has **zero runtime dependencies**.
+
+```bash
+npm install -g cse-bridge
+SEARXNG_URL=http://localhost:8888 cse-bridge
+```
+
+```
+cse-bridge 1.6.0
+  listening   http://localhost:8080
+  endpoint    http://localhost:8080/customsearch/v1
+  backend     http://localhost:8888
+  profiles    default, docs, news, code (from profiles.yml)
+  auth        disabled (any key accepted)
+  pagemap     off
+```
+
+### The one thing SearXNG needs
+
+SearXNG does not serve JSON unless you turn it on. From [the SearXNG search API docs](https://docs.searxng.org/dev/search_api.html): *"Format needs to be activated in `search:`"*. In `settings.yml`:
+
+```yaml
+search:
+  formats:
+    - html
+    - json
+```
+
+The bundled `searxng/settings.yml` already does this, so `docker compose up` just works. If you point at your own instance and forget, the bridge tells you exactly what to fix instead of failing mysteriously:
+
+```json
+{"error":{"code":503,"message":"The service is currently unavailable.","errors":[{"message":"SearXNG at http://localhost:8888 returned HTML, not JSON. Enable it in settings.yml:\n  search:\n    formats:\n      - html\n      - json","domain":"global","reason":"backendError"}],"status":"UNAVAILABLE"}}
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pipeline-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/pipeline-light.svg" />
+  <img alt="cse-bridge request pipeline across 5 stages" src=".github/assets/pipeline-light.svg" width="100%" />
+</picture>
 
 ## Find your call sites
 
@@ -103,19 +204,30 @@ needs-change  raw-url        web/search.js:2
 3 call sites: 2 need a change, 1 already repointed, 0 out of scope
 ```
 
-It knows the Node, Python, LangChain (Python and JS), Go, Java, Ruby, PHP and .NET clients, Semantic Kernel's Google connector, and raw `googleapis.com/customsearch` URLs, and under each call site that still goes to Google it prints the one change from the [migration guide](docs/migrating-from-google-cse.md). A call site counts as repointed when that change is in the call itself or within 5 lines of it, as in a builder chain, an options variable the call uses, or an assignment after construction. Pass `--bridge-url https://search.internal` if the bridge won't be on `localhost:8080`, and `--json` for a machine-readable report. It exits 1 while any call site still needs a change, so it can gate CI. Pages that embed Google's search widget (`cse.js`, `<gcse:search>`) are listed as out of scope and don't affect the exit code, since the bridge serves only the JSON API.
+It knows the Node, Python, LangChain (Python and JS), Go, Java, Ruby, PHP, and .NET clients, Semantic Kernel's Google connector, and raw `googleapis.com/customsearch` URLs, and under each call site that still goes to Google it prints the one change from the [migration guide](docs/migrating-from-google-cse.md). Pass `--bridge-url https://search.internal` if the bridge won't be on `localhost:8080`, and `--json` for a machine-readable report. It exits 1 while any call site still needs a change, so it can gate CI.
+
+<details>
+<summary><strong>Scanner matching rules and ignore behavior</strong></summary>
+
+A call site counts as repointed when that change is in the call itself or within 5 lines of it, as in a builder chain, an options variable the call uses, or an assignment after construction. Pages that embed Google's search widget (`cse.js`, `<gcse:search>`) are listed as out of scope and don't affect the exit code, since the bridge serves only the JSON API.
 
 It reads code line by line. A URL assembled from parts won't be found, and an endpoint set more than 5 lines from the constructor (in a shared options object, say) shows as needs-change when it isn't. It can't tell where an override points either, so any `rootUrl`, `api_endpoint` or `client_options=` within those 5 lines counts, unless it sits in a trailing comment, on a line naming a `googleapis.com` host, or inside some other call, such as `google.options()` or another Google client's constructor, even one sitting next to the Custom Search call in the same object or list. A setter chained onto another service's builder, or assigned to another service once it's built, still counts. When two call sites share those lines, an override goes to the call it's written in, else to the call that uses the variable it's assigned to. Lines that start with a comment marker are ignored, but the inside of a docstring or a multi-line comment is still read. Treat a clean scan as a good sign rather than proof.
 
 In a git repository it skips whatever `.gitignore` excludes, unless you name that directory on the command line. `node_modules`, `vendor`, `dist`, `build`, `target`, `coverage`, `site-packages`, `__pycache__` and the usual virtualenv and framework build directories are skipped everywhere, and so is any directory holding a `pyvenv.cfg`. So are binaries and files over 2 MB, with a warning for source files. In Markdown only fenced code blocks count, and in a Jupyter notebook only code cells do.
 
----
+</details>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
 
 ## Does my client actually work unchanged?
 
 These four are verified end to end against a live stack. Full recipes in [docs/migrating-from-google-cse.md](docs/migrating-from-google-cse.md).
 
-**Node — `@googleapis/customsearch`**
+**Node (`@googleapis/customsearch`)**
 
 ```js
 import { customsearch } from '@googleapis/customsearch';
@@ -125,7 +237,7 @@ const res = await client.cse.list({ q: 'test', cx: 'default', auth: 'k' });
 console.log(res.data.items.length); // 10
 ```
 
-**Python — `google-api-python-client`**
+**Python (`google-api-python-client`)**
 
 ```python
 from google.api_core.client_options import ClientOptions
@@ -137,7 +249,7 @@ res = service.cse().list(q="test", cx="default").execute()
 print(len(res["items"]))  # 10
 ```
 
-**LangChain — `GoogleSearchAPIWrapper`**
+**LangChain (`GoogleSearchAPIWrapper`)**
 
 ```python
 search = GoogleSearchAPIWrapper(google_api_key="k", google_cse_id="default")
@@ -146,53 +258,50 @@ search.search_engine = build("customsearch", "v1", developerKey="k",
 search.run("test")
 ```
 
-**curl / anything else** — swap `https://www.googleapis.com` for `http://localhost:8080`.
+**curl / anything else:** swap `https://www.googleapis.com` for `http://localhost:8080`.
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
 
-## Install without Docker
+## Telemetry
 
-You need a SearXNG instance with JSON output enabled (see below).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/metrics-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/metrics-light.svg" />
+  <img alt="cse-bridge measured telemetry" src=".github/assets/metrics-light.svg" width="100%" />
+</picture>
 
-```bash
-npm install -g cse-bridge
-SEARXNG_URL=http://localhost:8888 cse-bridge
-```
+### Pagination, and why there is a cache
 
-```
-cse-bridge 1.6.0
-  listening   http://localhost:8080
-  endpoint    http://localhost:8080/customsearch/v1
-  backend     http://localhost:8888
-  profiles    default, docs, news, code (from profiles.yml)
-  auth        disabled (any key accepted)
-  pagemap     off
-```
+This is the part that quietly breaks naive implementations. SearXNG merges several engines into each page, and those engines have varying latency; some drop out entirely. Ask the same query twice, seconds apart, and the results come back **in a different order**. Page straight through and `start=11` re-serves links that `start=1` already showed.
 
-Requires Node 22 or newer. The package has **zero runtime dependencies**.
+Measured against a live instance without a cache: `start=1,11,21` returned 30 links, only **28 unique**.
 
----
+So `cse-bridge` resolves a query to a stable, de-duplicated result set and pages *within* it for `CSE_BRIDGE_CACHE_TTL_MS`, the way Google behaves. With the cache on, the same three requests return **30 links, 30 unique**. A cached deep page also costs zero backend calls.
 
-## The one thing SearXNG needs
+Set `CSE_BRIDGE_CACHE_TTL_MS=0` to disable it, and expect overlapping pages.
 
-SearXNG does not serve JSON unless you turn it on. From [the SearXNG search API docs](https://docs.searxng.org/dev/search_api.html): *"Format needs to be activated in `search:`"*. In `settings.yml`:
+### `totalResults` is honest
 
-```yaml
-search:
-  formats:
-    - html
-    - json
-```
+SearXNG's JSON payload is exactly `{query, results, answers, corrections, infoboxes, suggestions, unresponsive_engines}` (verified in [`get_json_response`](https://github.com/searxng/searxng/blob/master/searx/webutils.py)). **There is no result-count field.** Anything a bridge reports as `totalResults` is synthesized.
 
-The bundled `searxng/settings.yml` already does this, so `docker compose up` just works. If you point at your own instance and forget, the bridge tells you exactly what to fix instead of failing mysteriously:
+`cse-bridge` reports a **lower bound**: everything it has actually walked past, plus one more page's worth only when a next page genuinely exists. It grows monotonically as you page (20 -> 30 -> 40) so `while start < totalResults` loops keep advancing, and it is never `"0"` while `items` exist.
 
-```json
-{"error":{"code":503,"message":"The service is currently unavailable.","errors":[{"message":"SearXNG at http://localhost:8888 returned HTML, not JSON. Enable it in settings.yml:\n  search:\n    formats:\n      - html\n      - json","domain":"global","reason":"backendError"}],"status":"UNAVAILABLE"}}
-```
+It is not a real total, and it does not pretend to be. What it will never do is invent one; the obvious wrong answer is `len(results) * 100`, which sends clients paging into empty space.
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
 
-## Configuration
+## Reference
+
+<details>
+<summary><strong>Configuration, failover, and BYOK backends (Brave Search and Serper.dev)</strong></summary>
 
 All configuration is environment variables. Every one has a working default.
 
@@ -208,18 +317,16 @@ All configuration is environment variables. Every one has a working default.
 | `PORT` | `8080` | Listen port. |
 | `HOST` | `0.0.0.0` | Bind address. |
 | `CSE_BRIDGE_KEYS` | *(unset)* | Comma-separated accepted `key` values. **Unset means the `key` param is not checked at all.** |
-| `PROFILES_FILE` | `profiles.yml` | `cx` → backend profile map. A missing file is fine. |
+| `PROFILES_FILE` | `profiles.yml` | `cx` -> backend profile map. A missing file is fine. |
 | `CSE_BRIDGE_TIMEOUT_MS` | `20000` | Per-request backend timeout. |
-| `CSE_BRIDGE_CACHE_TTL_MS` | `300000` | How long a query's result set stays stable. `0` disables caching — see [Pagination](#pagination-and-why-there-is-a-cache). |
+| `CSE_BRIDGE_CACHE_TTL_MS` | `300000` | How long a query's result set stays stable. `0` disables caching. See [Pagination](#pagination-and-why-there-is-a-cache). |
 | `CSE_BRIDGE_CACHE_MAX` | `256` | Max distinct queries held in the cache. |
-| `CSE_BRIDGE_PAGEMAP` | `off` | `on` rebuilds `item.pagemap` by fetching the result pages. See [Structured data](#structured-data-rebuilding-pagemap). A profile's `pagemap:` key overrides this. |
+| `CSE_BRIDGE_PAGEMAP` | `off` | `on` rebuilds `item.pagemap` by fetching the result pages. A profile's `pagemap:` key overrides this. |
 | `CSE_BRIDGE_PAGEMAP_MAX` | `10` | Result pages fetched per request; results sharing a page count once. `0` disables fetching. |
 | `CSE_BRIDGE_PAGEMAP_TIMEOUT_MS` | `3000` | Deadline for one page. |
 | `CSE_BRIDGE_PAGEMAP_BUDGET_MS` | `9000` | Deadline for the whole enrichment pass. Defaults to 3x the per-URL timeout. Items not reached in time come back bare. |
 | `CSE_BRIDGE_PAGEMAP_TTL_MS` | `3600000` | How long a fetched page stays cached. |
 | `CSE_BRIDGE_PAGEMAP_ALLOW_PRIVATE` | `off` | `on` lets pagemap fetch loopback and private addresses. Only needed for an intranet index. |
-
-### Failover and BYOK Backends (Brave Search and Serper.dev)
 
 Hosted or shared SearXNG containers frequently hit upstream CAPTCHAs or rate limits and answer HTTP 200 with `results: []` and populated `unresponsive_engines`. Rather than serving that blackout as an empty search result, `cse-bridge` detects `results: []` with non-empty `unresponsive_engines` on page 1, puts that SearXNG instance into a 30-second cooldown, and fails over automatically:
 
@@ -228,6 +335,11 @@ Hosted or shared SearXNG containers frequently hit upstream CAPTCHAs or rate lim
 - **Serper.dev Google-index API (optional BYOK):** set `SERPER_API_KEY` with `SEARCH_FALLBACK=serper` or `SEARCH_BACKEND=serper` to query Google's index via Serper's `POST /search` and `POST /images` endpoints (`X-API-KEY`). Supports `gl`, `hl`, `tbs` (`dateRestrict`), web results (`organic[]`), and image results (`images[]`) including real `image.thumbnailWidth` and `image.thumbnailHeight`.
 - **Exhausted error envelopes:** if every configured backend fails after a rate-limit or CAPTCHA blackout, the bridge returns a Google-shaped `429` (`RESOURCE_EXHAUSTED`) naming the suspended engines instead of silently returning zero items.
 - **Diagnostic headers:** responses that used failover, Brave, Serper, or hit degraded upstream engines include `x-cse-bridge-backend` and `x-cse-bridge-degraded-engines`.
+
+</details>
+
+<details>
+<summary><strong>Profiles (<code>cx</code>), importing your PSE, and HTTP endpoints</strong></summary>
 
 ### Profiles: what your `cx` means now
 
@@ -247,7 +359,7 @@ news:
   pagemap: true          # rebuild item.pagemap for this cx only
 ```
 
-An unknown `cx` falls back to `default` — never an error, because a migrating client cannot change the `cx` it sends.
+An unknown `cx` falls back to `default`. It is never an error, because a migrating client cannot change the `cx` it sends.
 
 ### Bringing your PSE over
 
@@ -288,11 +400,12 @@ A client's `siteSearch` can narrow a cx but not widen it. `siteSearch=x` searche
 | `GET /healthz` | Liveness plus backend reachability. |
 | `GET /healthz?deep=1` | Also runs a real query, proving `format=json` is enabled. |
 
-`/healthz` deliberately does *not* search — a 30-second container healthcheck firing real queries would get your instance rate-limited by upstream engines.
+`/healthz` deliberately does *not* search. A 30-second container healthcheck firing real queries would get your instance rate-limited by upstream engines.
 
----
+</details>
 
-## Supported parameters
+<details>
+<summary><strong>Supported parameters, <code>fields</code> masks, and image filtering</strong></summary>
 
 `key`, `cx`, `q`, `num`, `start`, `hl`, `lr`, `gl`, `safe`, `siteSearch`, `siteSearchFilter`, `dateRestrict`, `fileType`, `exactTerms`, `excludeTerms`, `orTerms`, `hq`, `sort`, `searchType`, `imgSize`, `imgType`, `imgColorType`, `imgDominantColor`, `fields`.
 
@@ -301,11 +414,11 @@ A few behaviours are worth knowing:
 - **`num` above 10 clamps to 10** instead of erroring. Google rejects it; clamping is friendlier and keeps `start=1,11,21` loops walking.
 - **`start` above 91 returns Google's exact error envelope**, including `status: "INVALID_ARGUMENT"` and `errors[0].reason: "badRequest"`.
 - **`start=0` reads as the first page**, since Semantic Kernel's Google connector sends it. Below 0 is a 400.
-- **`dateRestrict`** (`d7`, `m6`, …) maps onto SearXNG's coarser `day`/`week`/`month`/`year` buckets, always rounding **up**, so you get a superset of what you asked for, never a subset. On Brave it maps to `pd`/`pw`/`pm`/`py` for web search, and on Serper.dev it maps to `tbs` (`qdr:d`/`qdr:w`/`qdr:m`/`qdr:y`).
-- **`siteSearch`, `fileType`, `exactTerms`, `excludeTerms`, `orTerms`, `hq`** become search operators in the backend query (`orTerms` joins words as `(a OR b)`, and `hq` appends extra query terms). `siteSearch` is also checked against every result, and stays inside the cx's site list (see [Bringing your PSE over](#bringing-your-pse-over)).
+- **`dateRestrict`** (`d7`, `m6`, ...) maps onto SearXNG's coarser `day`/`week`/`month`/`year` buckets, always rounding **up**, so you get a superset of what you asked for, never a subset. On Brave it maps to `pd`/`pw`/`pm`/`py` for web search, and on Serper.dev it maps to `tbs` (`qdr:d`/`qdr:w`/`qdr:m`/`qdr:y`).
+- **`siteSearch`, `fileType`, `exactTerms`, `excludeTerms`, `orTerms`, `hq`** become search operators in the backend query (`orTerms` joins words as `(a OR b)`, and `hq` appends extra query terms). `siteSearch` is also checked against every result, and stays inside the cx's site list.
 - **`gl`** is forwarded as `country` when using the Brave Search backend, and as `gl` when using Serper.dev.
 - **`sort=date`** reorders by the `publishedDate` SearXNG attaches to news and paper results; undated results keep their relevance order and sit last.
-- **`searchType=image`** switches to SearXNG's `images` category — see [Image search](#image-search) below. `image` is the only accepted value, exactly as on Google.
+- **`searchType=image`** switches to SearXNG's `images` category. `image` is the only accepted value, exactly as on Google.
 - **`fields`** supports Google's partial-response selector grammar: comma lists (`kind,items`), slash paths (`searchInformation/totalResults`, `queries/request/searchTerms`), nested parentheses on objects and arrays (`items(title,link,image(width,height))`), and `*` wildcards. Malformed masks return Google's 400 `INVALID_ARGUMENT` envelope. Requests whose `fields` mask excludes `pagemap` skip outbound `pagemap` page fetches automatically, and `fields` is excluded from the backend result-set cache key so different masks share cached results:
 
   ```bash
@@ -314,11 +427,12 @@ A few behaviours are worth knowing:
 
 - **`imgSize` and `imgType=animated`** are enforced deterministically on `searchType=image` requests. `imgSize` filters parsed `max(width, height)` into Google's bands (`icon`: <= 128, `small`: <= 400, `medium`: 401..800, `large`: 801..1600, `xlarge`: 1601..2400, `xxlarge`: 2401..4096, `huge`: > 4096); candidates lacking reported dimensions are dropped when sized matches survive and kept as a fallback when no sized results survive. `imgType=animated` appends a `filetype:gif` hint (unless `fileType` is already set) and keeps `image/gif`, `.gif` URLs, or animated `.webp` indicators. Whenever candidates are dropped, the bridge emits `x-cse-bridge-img-filtered: <count>`. Other `imgType` values, `imgColorType`, and `imgDominantColor` are strictly validated against Google's enums and accepted for compatibility.
 
----
+</details>
 
-## Image search
+<details>
+<summary><strong>Image search (<code>searchType=image</code>)</strong></summary>
 
-`searchType=image` works with the same one-line base-URL change as everything else. The `link` of each item is the **image file itself** (what Google promises — clients hotlink it into `<img>` tags), and the page it was found on is `image.contextLink`:
+`searchType=image` works with the same one-line base-URL change as everything else. The `link` of each item is the **image file itself** (what Google promises, since clients hotlink it into `<img>` tags), and the page it was found on is `image.contextLink`:
 
 ```bash
 curl 'http://localhost:8080/customsearch/v1?key=k&cx=default&q=red%20panda&searchType=image&num=1'
@@ -376,16 +490,17 @@ curl 'http://localhost:8080/customsearch/v1?key=k&cx=default&q=red%20panda&searc
 }
 ```
 
-That is a real response from the compose stack (only `nextPage` is elided; the 0.00 `searchTime` is the result-set cache answering — see [Pagination](#pagination-and-why-there-is-a-cache)). Worth knowing:
+That is a real response from the compose stack (only `nextPage` is elided; the 0.00 `searchTime` is the result-set cache answering). Worth knowing:
 
-- **`width`/`height`** are parsed from the `resolution` SearXNG reports; **`byteSize`** from its human-readable `filesize` (1 KB = 1024); **`mime`/`fileFormat`** from `img_format` (`jpg` → `image/jpeg`). When an engine does not report one of these, the field is **omitted** — never guessed. The example above has no `mime` because that engine sent no format.
-- **A result whose image URL is missing is dropped entirely** rather than emitted with a page URL as `link` — an item that claims to be an image but links to an HTML page breaks hotlinking clients silently.
+- **`width`/`height`** are parsed from the `resolution` SearXNG reports; **`byteSize`** from its human-readable `filesize` (1 KB = 1024); **`mime`/`fileFormat`** from `img_format` (`jpg` -> `image/jpeg`). When an engine does not report one of these, the field is **omitted**, never guessed. The example above has no `mime` because that engine sent no format.
+- **A result whose image URL is missing is dropped entirely** rather than emitted with a page URL as `link`. An item that claims to be an image but links to an HTML page breaks hotlinking clients silently.
 - **`searchType=image` supersedes the profile's `categories`** rather than merging with them: a `cx` pinned to `categories: [news]` cannot also be an image engine, and the client asking for images is the stronger signal. Everything else about the profile (its site list, language, engines) still applies.
 - **Image and web result sets for the same query are cached separately**, so alternating between them never leaks results across.
 
----
+</details>
 
-## Structured data: rebuilding `pagemap`
+<details>
+<summary><strong>Structured data: rebuilding <code>pagemap</code></strong></summary>
 
 Google's `item.pagemap` carried the structured data it had scraped from each result page: `metatags`, schema.org objects, `cse_image`, `cse_thumbnail`. SearXNG returns none of that, so code that read `item["pagemap"]["metatags"][0]["og:image"]` breaks on migration.
 
@@ -465,48 +580,10 @@ Because these are URLs a search backend chose, pagemap refuses loopback, RFC1918
 - Anything past the 512 KB read cap. A few big sites (YouTube, for one) put a megabyte of inline script above their `og:` tags, so the read stops before reaching them and the item comes back with almost nothing. Google crawled the whole page; the bridge deliberately does not.
 - Google's 50-attribute and 1024-character caps are applied; a value longer than that is dropped, not truncated. Google also documented dropping `description` and a few other tags, but its live API returned them, so the bridge keeps them.
 
----
+</details>
 
-## Pagination, and why there is a cache
-
-This is the part that quietly breaks naive implementations.
-
-SearXNG merges several engines into each page, and those engines have varying latency — some drop out entirely. Ask the same query twice, seconds apart, and the results come back **in a different order**. Page straight through and `start=11` re-serves links that `start=1` already showed.
-
-Measured against a live instance without a cache: `start=1,11,21` returned 30 links, only **28 unique**.
-
-So `cse-bridge` resolves a query to a stable, de-duplicated result set and pages *within* it for `CSE_BRIDGE_CACHE_TTL_MS` — the way Google behaves. With the cache on, the same three requests return **30 links, 30 unique**. A cached deep page also costs zero backend calls.
-
-Set `CSE_BRIDGE_CACHE_TTL_MS=0` to disable it, and expect overlapping pages.
-
-## `totalResults` is honest
-
-SearXNG's JSON payload is exactly `{query, results, answers, corrections, infoboxes, suggestions, unresponsive_engines}` — verified in [`get_json_response`](https://github.com/searxng/searxng/blob/master/searx/webutils.py). **There is no result-count field.** Anything a bridge reports as `totalResults` is synthesized.
-
-`cse-bridge` reports a **lower bound**: everything it has actually walked past, plus one more page's worth only when a next page genuinely exists. It grows monotonically as you page (20 → 30 → 40) so `while start < totalResults` loops keep advancing, and it is never `"0"` while `items` exist.
-
-It is not a real total, and it does not pretend to be. What it will never do is invent one — the obvious wrong answer is `len(results) * 100`, which sends clients paging into empty space.
-
----
-
-## Limitations
-
-Worth knowing before you migrate:
-
-- **`totalResults` is a lower bound, not an estimate of the web.** If your code displays "about 1,240,000 results", it will now show a much smaller honest number.
-- **100 results maximum per query** (`start` ≤ 91), same as Google.
-- **`pagemap` is reconstructed from the page, not from Google's index.** SearXNG extracts none of it, so with `CSE_BRIDGE_PAGEMAP=on` the bridge fetches the result pages itself and rebuilds `metatags`, schema.org DataObjects from JSON-LD and microdata, `cse_image`/`cse_thumbnail`, and any literal `<PageMap>` block. It is off by default. What it cannot give you: DataObjects that only ever existed because **Google** built them, and `cse_thumbnail` `width`/`height`, which were the dimensions of Google's own crop. Those are omitted rather than guessed. See [Structured data](#structured-data-rebuilding-pagemap).
-- **`image.thumbnailWidth` and `image.thumbnailHeight`** are populated honestly when the active backend reports them (Serper.dev `/images`) and omitted on SearXNG and Brave rather than guessed. `width`, `height`, `byteSize`, `mime` and `fileFormat` appear whenever the engine reports the underlying data.
-- **Image filters:** `imgSize` and `imgType=animated` are post-filtered deterministically (emitting `x-cse-bridge-img-filtered`). Other `imgType` values (`clipart`, `face`, `lineart`, `stock`, `photo`), `imgColorType`, and `imgDominantColor` validate against Google's enums but have no backend filter.
-- **No `spelling` unless SearXNG produces a correction**; it is thinner than Google's.
-- **Result quality follows your configured backend.** By default it is your SearXNG's (or your Brave plan's), not Google's; if you need Google SERP parity, configure optional BYOK Serper.dev (`SEARCH_BACKEND=serper` or `SEARCH_FALLBACK=serper`). Which SearXNG engines are enabled, and whether they are being rate-limited, decides what you get. When all engines on an instance black out on page 1, `cse-bridge` detects `unresponsive_engines`, fails over across `SEARXNG_URLS` or to Brave/Serper if configured, and otherwise returns a 429/503 naming the degraded engines. Brave Search limits web pagination to 10 pages (`offset` 0..9) and returns up to 100 images per query without `offset` or `freshness` filtering; Serper.dev paginates up to 10 pages (`page` 1..10).
-- **`sort` beyond `date`** is accepted and validated but has no backend to act on.
-- **A site list is a filter, not an index.** Google searched its index of just those sites. The bridge asks general engines and keeps what matches, so a narrow or long list returns fewer results than your PSE did. Refinement labels, boosts and weights from the PSE are not imported.
-- **Not a Google account substitute.** Nothing here talks to Google.
-
----
-
-## Running the tests
+<details>
+<summary><strong>Running the tests</strong></summary>
 
 ```bash
 npm install
@@ -527,19 +604,16 @@ docker compose up -d
 CSE_BRIDGE_LIVE=1 SEARXNG_URL=http://localhost:8888 npm test
 ```
 
----
+</details>
 
-## Prior art
+<details>
+<summary><strong>Prior art and further reading</strong></summary>
 
-[`brcrusoe72/agent-search`](https://github.com/brcrusoe72/agent-search) also wraps SearXNG, but exposes its own `/search` API for AI agents — a different shape, requiring code changes. `cse-bridge` exists for the opposite case: you have code you do **not** want to change.
+[`brcrusoe72/agent-search`](https://github.com/brcrusoe72/agent-search) also wraps SearXNG, but exposes its own `/search` API for AI agents. That is a different shape requiring code changes. `cse-bridge` exists for the opposite case: you have code you do **not** want to change.
 
 [`rondeo-balos/tp-custom-search-api`](https://github.com/rondeo-balos/tp-custom-search-api) is an abandoned, unlicensed 270-line prototype of this same idea. It is worth reading as a list of what to get right: it computes `totalResults` from a `number_of_results` key that does not exist in SearXNG's JSON (falling back to a fabricated `len(results) * 100`), emits no `nextPage`/`previousPage`, copies `htmlTitle`/`htmlSnippet` through unescaped, and validates neither `num` nor `start`. All four are covered by tests here.
 
----
-
-## Further reading and feedback
-
-- **[Why `totalResults` and pagination are the hard parts](https://dev.to/booyaka101/google-kills-the-custom-search-json-api-on-2027-01-01-here-is-a-self-hosted-drop-in-3nk0)** — a longer write-up of the two problems above, with the measurements.
+- **[Why `totalResults` and pagination are the hard parts](https://dev.to/booyaka101/google-kills-the-custom-search-json-api-on-2027-01-01-here-is-a-self-hosted-drop-in-3nk0)**: a longer write-up of the two problems above, with the measurements.
 - Discussion on [r/selfhosted](https://old.reddit.com/r/selfhosted/comments/1vb7psc/new_project_megathread_week_of_30_jul_2026/p1g1hof/).
 - Background: the [Hacker News thread on the shutdown](https://news.ycombinator.com/item?id=48942250) is worth reading for what people are migrating to. Note it is archived, so you cannot reply to it.
 
@@ -547,8 +621,29 @@ CSE_BRIDGE_LIVE=1 SEARXNG_URL=http://localhost:8888 npm test
 
 Bug reports, missing CSE parameters, and SearXNG engine configurations that produce noticeably better results are all welcome.
 
----
+</details>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg" />
+  <img alt="" src=".github/assets/divider-light.svg" width="100%" />
+</picture>
+
+## Limitations
+
+Worth knowing before you migrate:
+
+- **`totalResults` is a lower bound, not an estimate of the web.** If your code displays "about 1,240,000 results", it will now show a much smaller honest number.
+- **100 results maximum per query** (`start` <= 91), same as Google.
+- **`pagemap` is reconstructed from the page, not from Google's index.** SearXNG extracts none of it, so with `CSE_BRIDGE_PAGEMAP=on` the bridge fetches the result pages itself and rebuilds `metatags`, schema.org DataObjects from JSON-LD and microdata, `cse_image`/`cse_thumbnail`, and any literal `<PageMap>` block. It is off by default. What it cannot give you: DataObjects that only ever existed because **Google** built them, and `cse_thumbnail` `width`/`height`, which were the dimensions of Google's own crop. Those are omitted rather than guessed.
+- **`image.thumbnailWidth` and `image.thumbnailHeight`** are populated honestly when the active backend reports them (Serper.dev `/images`) and omitted on SearXNG and Brave rather than guessed. `width`, `height`, `byteSize`, `mime` and `fileFormat` appear whenever the engine reports the underlying data.
+- **Image filters:** `imgSize` and `imgType=animated` are post-filtered deterministically (emitting `x-cse-bridge-img-filtered`). Other `imgType` values (`clipart`, `face`, `lineart`, `stock`, `photo`), `imgColorType`, and `imgDominantColor` validate against Google's enums but have no backend filter.
+- **No `spelling` unless SearXNG produces a correction**; it is thinner than Google's.
+- **Result quality follows your configured backend.** By default it is your SearXNG's (or your Brave plan's), not Google's; if you need Google SERP parity, configure optional BYOK Serper.dev (`SEARCH_BACKEND=serper` or `SEARCH_FALLBACK=serper`). Which SearXNG engines are enabled, and whether they are being rate-limited, decides what you get. When all engines on an instance black out on page 1, `cse-bridge` detects `unresponsive_engines`, fails over across `SEARXNG_URLS` or to Brave/Serper if configured, and otherwise returns a 429/503 naming the degraded engines. Brave Search limits web pagination to 10 pages (`offset` 0..9) and returns up to 100 images per query without `offset` or `freshness` filtering; Serper.dev paginates up to 10 pages (`page` 1..10).
+- **`sort` beyond `date`** is accepted and validated but has no backend to act on.
+- **A site list is a filter, not an index.** Google searched its index of just those sites. The bridge asks general engines and keeps what matches, so a narrow or long list returns fewer results than your PSE did. Refinement labels, boosts and weights from the PSE are not imported.
+- **Not a Google account substitute.** Nothing here talks to Google.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
