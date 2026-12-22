@@ -27,7 +27,7 @@
   <a href="https://www.npmjs.com/package/cse-bridge"><img alt="npm version" src="https://img.shields.io/npm/v/cse-bridge?style=flat-square&label=npm&labelColor=181816&color=c24d2c" /></a>
   <a href="https://github.com/Booyaka101/cse-bridge/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/cse-bridge/ci.yml?branch=main&style=flat-square&label=ci&labelColor=181816&color=1f6f4a" /></a>
   <a href="https://github.com/Booyaka101/cse-bridge/actions/workflows/guards.yml"><img alt="Guards status" src="https://img.shields.io/github/actions/workflow/status/Booyaka101/cse-bridge/guards.yml?branch=main&style=flat-square&label=guards&labelColor=181816&color=1f6f4a" /></a>
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/Booyaka101/cse-bridge?style=flat-square&label=license&labelColor=181816&color=5c5a54" /></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/github/license/Booyaka101/cse-bridge?style=flat-square&label=license&labelColor=181816&color=5c5a54" /></a>
 </p>
 
 <p align="center">
@@ -646,4 +646,10 @@ Worth knowing before you migrate:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Dual-licensed under GNU AGPL-3.0-or-later ([LICENSE](LICENSE)) and a Commercial License.
+
+Copyright (c) 2026 Christo Bosch (Booyaka101).
+
+Previously published MIT releases remain available under MIT. Changes on `main` and future releases are licensed under AGPL-3.0-or-later unless covered by a commercial license.
+
+For commercial licensing inquiries, contact `cbosch101@gmail.com`.
