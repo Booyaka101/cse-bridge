@@ -2,6 +2,19 @@
 
 All notable changes to cse-bridge. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [1.6.1] - 2026-12-26
+
+### Changed
+
+- Dual-licensed under GNU AGPL-3.0-or-later and a Commercial License, with author metadata updated in `package.json` (#26). Earlier MIT-licensed releases remain MIT.
+- Updated lockfile devDependencies via Dependabot (#27): `@types/node` (`26.6.11` -> `26.6.12`) and `typescript` (`7.0.2` -> `7.1.2`), and synced the root `package-lock.json` license field to `AGPL-3.0-or-later`.
+- Upgraded `README.md` to the Booyaka Instrument kit with animated SVG assets and `.github/workflows/readme-telemetry.yml`, and refreshed live telemetry SVGs.
+
+### Fixed
+
+- Updated `VERSION` in `src/server.ts` (and the CLI version assertion in `test/failover-brave.test.ts`) to match `package.json` (`1.6.1`).
+- Updated `org.opencontainers.image.licenses` in `Dockerfile` from `MIT` to `AGPL-3.0-or-later` to match the dual license.
+
 ## [1.6.0] - 2026-12-19
 
 ### Added
